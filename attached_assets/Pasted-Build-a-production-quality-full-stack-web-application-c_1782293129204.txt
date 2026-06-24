@@ -1,0 +1,476 @@
+Build a production-quality full-stack web application called “Shipper Label Generator” using React.js for the frontend and Python FastAPI for the backend.
+
+The application currently exists in Streamlit and must be converted into a clean, responsive, enterprise-style React and FastAPI application.
+
+## Main Business Workflow
+
+The application must allow a user to:
+
+1. Enter a Material Number.
+2. Upload a Master Formula PDF.
+3. Upload a Storage and Shipping PDF.
+4. Click “Extract Data”.
+5. Send the material number and both PDF files to the FastAPI backend using multipart/form-data.
+6. Fetch material data from the database using the existing Python function:
+   `get_material_details(material_number)`
+7. Extract formula information from the Master Formula PDF using:
+   `extract_formula_data(formula_pdf)`
+8. Extract storage and shipping information using:
+   `extract_storage_data(storage_pdf)`
+9. Combine the database and extracted PDF values.
+10. Return the combined values to React.
+11. Show all extracted values in a review and edit form.
+12. Allow the user to modify any extracted value.
+13. Click “Generate Shipper Label”.
+14. Send the reviewed values to FastAPI as JSON.
+15. Generate a PDF using the existing function:
+    `fill_template(final_data, template_path, output_path)`
+16. Upload the generated PDF to Azure Blob Storage using:
+    `upload_pdf_to_blob(output_path)`
+17. Ensure that PDF generation happens before Azure Blob upload.
+18. Upload the file with overwrite enabled when the target Azure blob has the same name.
+19. Return the generated document ID, filename, Azure blob path, and download URL.
+20. Allow the user to download the generated PDF.
+21. Allow the user to reset the workflow and generate another label.
+
+## Data Sources and Fields
+
+The database function returns:
+
+* product_name
+* gtin
+* quantity_per_case
+* inner_pack
+* label_specification_number
+
+The Master Formula PDF extractor returns:
+
+* active_ingredient
+
+The Storage and Shipping PDF extractor returns:
+
+* storage_requirements
+* batch_number
+* expiration_date
+
+The final combined object must use this structure:
+
+```json
+{
+  "product_name": "",
+  "gtin": "",
+  "quantity": "",
+  "inner_pack": "",
+  "material_number": "",
+  "label_specification": "",
+  "storage_requirements": "",
+  "batch_number": "",
+  "expiration_date": "",
+  "active_ingredient": "",
+  "distributed_by": ""
+}
+```
+
+Use this fixed distributor information in the backend:
+
+```text
+Distributed by:
+Kenvue Brands LLC
+Summit, NJ 07901
+
+© Kenvue Brands LLC 2026
+```
+
+Do not rely on the frontend to submit or preserve the distributor information. The backend must automatically add it before generating the PDF.
+
+## Backend Requirements
+
+Use:
+
+* Python 3.11+
+* FastAPI
+* Pydantic
+* Uvicorn
+* python-multipart
+* Azure Storage Blob SDK
+* Structured Python logging
+
+Create these API endpoints:
+
+### GET /api/v1/health
+
+Return:
+
+```json
+{
+  "status": "healthy"
+}
+```
+
+### POST /api/v1/shipper/extract
+
+Accept multipart/form-data fields:
+
+* material_number
+* formula_pdf
+* storage_pdf
+
+Perform:
+
+1. Validate material number.
+2. Validate that both files exist.
+3. Validate PDF MIME type and `.pdf` extension.
+4. Apply configurable file-size limits.
+5. Fetch database details.
+6. Extract formula data.
+7. Extract storage data.
+8. Combine the results.
+9. Return the combined data.
+
+Example response:
+
+```json
+{
+  "success": true,
+  "data": {
+    "product_name": "",
+    "gtin": "",
+    "quantity": "",
+    "inner_pack": "",
+    "material_number": "",
+    "label_specification": "",
+    "storage_requirements": "",
+    "batch_number": "",
+    "expiration_date": "",
+    "active_ingredient": "",
+    "distributed_by": ""
+  }
+}
+```
+
+### POST /api/v1/shipper/generate
+
+Accept the reviewed form values as JSON.
+
+Validate the request using a Pydantic model.
+
+Automatically add the fixed distributed_by value in the backend.
+
+Generate the PDF first:
+
+```python
+fill_template(
+    final_data,
+    "templates/shipper_template.pdf",
+    output_file
+)
+```
+
+Only after successful generation, upload it to Azure Blob Storage:
+
+```python
+blob_path = upload_pdf_to_blob(output_file)
+```
+
+Use unique temporary local filenames based on UUID to prevent collisions between users.
+
+The Azure blob naming strategy should be configurable. Use this default:
+
+```text
+input/{material_number}/{batch_number}/final_shipper.pdf
+```
+
+Use `overwrite=True` so the same product and batch path is replaced instead of creating duplicates.
+
+Return:
+
+```json
+{
+  "success": true,
+  "message": "Shipper label generated successfully",
+  "document_id": "",
+  "file_name": "final_shipper.pdf",
+  "blob_path": "",
+  "download_url": ""
+}
+```
+
+### GET /api/v1/shipper/download/{document_id}
+
+Return the PDF using a FastAPI FileResponse or StreamingResponse.
+
+Set:
+
+* Content-Type: application/pdf
+* Content-Disposition: attachment; filename="final_shipper.pdf"
+
+Prevent path traversal and access to arbitrary server files.
+
+## Error Handling
+
+Create centralized FastAPI exception handling.
+
+Do not expose raw Python exceptions, database credentials, Azure credentials, local paths, or stack traces to frontend users.
+
+Use suitable status codes:
+
+* 400 for invalid input
+* 404 when material number is not found
+* 413 when an uploaded file is too large
+* 415 for unsupported file types
+* 422 for extraction or validation failure
+* 500 for unexpected errors
+* 503 when the database or Azure service is unavailable
+
+Return errors in this structure:
+
+```json
+{
+  "success": false,
+  "detail": "User-friendly error message",
+  "error_code": "ERROR_CODE"
+}
+```
+
+Log complete technical errors on the backend.
+
+## Temporary File Handling
+
+* Use Python tempfile or UUID-based temporary directories.
+* Do not use the same `generated/final_shipper.pdf` path for every user.
+* Delete temporary uploaded files and generated files after use when safe.
+* Ensure cleanup happens in a `finally` block.
+* Make the implementation safe for concurrent requests.
+
+## Azure Configuration
+
+Use backend environment variables only:
+
+```env
+AZURE_STORAGE_CONNECTION_STRING=
+AZURE_STORAGE_CONTAINER_NAME=
+AZURE_STORAGE_INPUT_FOLDER=input
+```
+
+Never expose Azure secrets to React.
+
+Create an `.env.example` file without real credentials.
+
+The upload function must:
+
+* Check that the generated local PDF exists.
+* Create the container if permitted and required.
+* Upload into the configured input folder.
+* Use overwrite=True.
+* Return the blob path.
+* Raise clean custom exceptions for upload failures.
+
+## Frontend Requirements
+
+Use:
+
+* React.js
+* Vite
+* TypeScript
+* React Router if needed
+* Axios or Fetch API
+* React Hook Form
+* Zod for form validation
+* A professional component library such as Material UI or Tailwind CSS with accessible components
+
+Create a responsive enterprise-style interface.
+
+The page should contain a stepper:
+
+1. Upload Documents
+2. Review Data
+3. Generate Label
+4. Complete
+
+### Upload Screen
+
+Include:
+
+* Material Number text field
+* Master Formula PDF drag-and-drop upload area
+* Storage and Shipping PDF drag-and-drop upload area
+* Selected filename and size display
+* Remove file option
+* Extract Data button
+* Client-side validation
+* Maximum file-size message
+* PDF-only message
+
+Disable the Extract Data button until all required inputs are valid.
+
+### Extraction Loading State
+
+Show progress messages such as:
+
+* Validating documents
+* Fetching material details
+* Extracting Master Formula data
+* Extracting Storage and Shipping data
+* Preparing review form
+
+Use a clean spinner or progress indicator.
+
+### Review Screen
+
+Display editable fields in a responsive two-column layout:
+
+Left column:
+
+* Product Name
+* GTIN
+* Quantity Per Case
+* Inner Pack
+* Material Number
+* Label Specification Number
+
+Right column:
+
+* Storage Requirements
+* Batch/Lot Number
+* Expiration Date
+* Active Ingredient
+
+Display the distributor information in a read-only section.
+
+Include:
+
+* Back button
+* Reset button
+* Generate Shipper Label button
+
+Use proper form labels, validation messages, and accessible input controls.
+
+### Generation State
+
+Show:
+
+* Generating PDF
+* Uploading to Azure Blob Storage
+* Preparing download
+
+Prevent duplicate submissions while generation is running.
+
+### Success Screen
+
+Display:
+
+* Success icon
+* “Shipper Label Generated Successfully”
+* Generated filename
+* Azure blob path
+* Download PDF button
+* Generate Another Label button
+
+Optionally include an embedded PDF preview using an iframe or object URL.
+
+## Frontend State Management
+
+Maintain:
+
+* Current workflow step
+* Material number
+* Uploaded files
+* Extracted data
+* Edited data
+* Extraction loading state
+* Generation loading state
+* Generated document metadata
+* User-friendly errors
+
+Normal React state is sufficient unless global state becomes necessary.
+
+## Security Requirements
+
+* Never expose database or Azure credentials in React.
+* Configure CORS using an environment variable.
+* Validate files on both frontend and backend.
+* Sanitize material number and batch number before using them in blob paths.
+* Prevent path traversal.
+* Do not trust MIME type alone; validate PDF signatures where possible.
+* Limit request size.
+* Avoid logging secrets or complete sensitive document content.
+* Do not return server filesystem paths.
+* Add secure production configuration notes.
+
+## Suggested Folder Structure
+
+Create a clean folder structure similar to:
+
+```text
+shipper-label-generator/
+├── frontend/
+│   ├── src/
+│   │   ├── api/
+│   │   ├── components/
+│   │   ├── pages/
+│   │   ├── hooks/
+│   │   ├── types/
+│   │   ├── schemas/
+│   │   ├── utils/
+│   │   ├── App.tsx
+│   │   └── main.tsx
+│   ├── .env.example
+│   ├── package.json
+│   └── vite.config.ts
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   │   └── routes/
+│   │   ├── core/
+│   │   ├── models/
+│   │   ├── schemas/
+│   │   ├── services/
+│   │   ├── extraction/
+│   │   ├── database/
+│   │   ├── pdf_generator/
+│   │   ├── storage/
+│   │   └── main.py
+│   ├── templates/
+│   │   └── shipper_template.pdf
+│   ├── tests/
+│   ├── .env.example
+│   └── requirements.txt
+├── docker-compose.yml
+├── README.md
+└── .gitignore
+```
+
+## Existing Python Functions
+
+Preserve and integrate these existing functions rather than rewriting their business logic unnecessarily:
+
+```python
+get_material_details(material_number)
+extract_formula_data(formula_pdf)
+extract_storage_data(storage_pdf)
+fill_template(final_data, template_path, output_path)
+upload_pdf_to_blob(output_path)
+```
+
+Adapt file handling as needed because FastAPI uses `UploadFile`, while the existing extraction functions may expect a file object, bytes, or a file path.
+
+Create adapter functions if necessary.
+
+## Code Quality
+
+* Use modular code.
+* Use TypeScript interfaces for API data.
+* Use Pydantic models for backend data.
+* Add comments only where useful.
+* Avoid putting all logic in one file.
+* Include loading and error states.
+* Include reusable form and upload components.
+* Add backend unit tests for validation, extraction endpoint, generation endpoint, and Azure upload behavior.
+* Add frontend tests for validation and workflow transitions.
+* Include complete setup and run instructions in README.md.
+* Include commands for local development.
+* Include Dockerfiles for frontend and backend.
+* Include a docker-compose.yml file.
+* Make the application ready for later AKS deployment.
+
+Generate the complete codebase file by file. Do not use placeholder pseudocode for the main workflow. Clearly mark where my existing database, extraction, PDF template, and Azure upload modules should be copied.

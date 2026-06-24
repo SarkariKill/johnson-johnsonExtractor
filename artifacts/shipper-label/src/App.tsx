@@ -1,0 +1,661 @@
+import React, { useState, useRef, useEffect } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import * as z from "zod";
+import { FileUp, File, X, CheckCircle2, Download, AlertCircle, RefreshCw, ChevronRight } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
+
+import { useExtractShipperData, useGenerateShipperLabel } from "@workspace/api-client-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { Progress } from "@/components/ui/progress";
+
+// Data types from backend specs
+type ShipperData = {
+  product_name: string;
+  gtin: string;
+  quantity: string;
+  inner_pack: string;
+  material_number: string;
+  label_specification: string;
+  storage_requirements: string;
+  batch_number: string;
+  expiration_date: string;
+  active_ingredient: string;
+  distributed_by: string;
+};
+
+type GenerateResponse = {
+  success: boolean;
+  message: string;
+  document_id: string;
+  file_name: string;
+  blob_path: string;
+  download_url: string;
+};
+
+// Form schema for the Review Step
+const reviewSchema = z.object({
+  product_name: z.string().min(1, "Product name is required"),
+  gtin: z.string().min(1, "GTIN is required"),
+  quantity: z.string().min(1, "Quantity is required"),
+  inner_pack: z.string().min(1, "Inner pack is required"),
+  material_number: z.string().min(1, "Material number is required"),
+  label_specification: z.string().min(1, "Label specification is required"),
+  storage_requirements: z.string().min(1, "Storage requirements are required"),
+  batch_number: z.string().min(1, "Batch number is required"),
+  expiration_date: z.string().min(1, "Expiration date is required"),
+  active_ingredient: z.string().min(1, "Active ingredient is required"),
+  distributed_by: z.string().optional(),
+});
+
+type ReviewFormValues = z.infer<typeof reviewSchema>;
+
+export default function App() {
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const { toast } = useToast();
+
+  // State for Step 1
+  const [materialNumber, setMaterialNumber] = useState("");
+  const [formulaPdf, setFormulaPdf] = useState<File | null>(null);
+  const [storagePdf, setStoragePdf] = useState<File | null>(null);
+  
+  const [extractedData, setExtractedData] = useState<ShipperData | null>(null);
+  const [generateResult, setGenerateResult] = useState<GenerateResponse | null>(null);
+
+  // Hooks
+  const extractMutation = useExtractShipperData();
+  const generateMutation = useGenerateShipperLabel();
+
+  // Loading sequence text
+  const [loadingText, setLoadingText] = useState("");
+  const [progressValue, setProgressValue] = useState(0);
+
+  // File Drop Handlers
+  const handleFileDrop = (e: React.DragEvent<HTMLDivElement>, setter: (f: File | null) => void) => {
+    e.preventDefault();
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const file = e.dataTransfer.files[0];
+      if (file.type !== "application/pdf") {
+        toast({ title: "Invalid File", description: "Only PDF files are allowed", variant: "destructive" });
+        return;
+      }
+      if (file.size > 50 * 1024 * 1024) {
+        toast({ title: "File Too Large", description: "Max file size is 50MB", variant: "destructive" });
+        return;
+      }
+      setter(file);
+    }
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>, setter: (f: File | null) => void) => {
+    if (e.target.files && e.target.files.length > 0) {
+      const file = e.target.files[0];
+      if (file.type !== "application/pdf") {
+        toast({ title: "Invalid File", description: "Only PDF files are allowed", variant: "destructive" });
+        return;
+      }
+      if (file.size > 50 * 1024 * 1024) {
+        toast({ title: "File Too Large", description: "Max file size is 50MB", variant: "destructive" });
+        return;
+      }
+      setter(file);
+    }
+  };
+
+  const canExtract = materialNumber.trim() !== "" && formulaPdf !== null && storagePdf !== null;
+
+  // Extract Action
+  const handleExtract = () => {
+    if (!canExtract) return;
+    
+    extractMutation.mutate(
+      {
+        data: {
+          material_number: materialNumber,
+          formula_pdf: formulaPdf as Blob,
+          storage_pdf: storagePdf as Blob,
+        }
+      },
+      {
+        onSuccess: (res) => {
+          if (res.success && res.data) {
+            setExtractedData(res.data);
+            setStep(2);
+          } else {
+            toast({ title: "Extraction Failed", description: "Could not extract data from the provided files.", variant: "destructive" });
+          }
+        },
+        onError: (err: any) => {
+          toast({ 
+            title: "Extraction Error", 
+            description: err?.data?.detail || err?.message || "An unexpected error occurred during extraction.", 
+            variant: "destructive" 
+          });
+        }
+      }
+    );
+  };
+
+  // Loading text effect for extraction
+  useEffect(() => {
+    if (extractMutation.isPending) {
+      const messages = [
+        "Validating documents...",
+        "Fetching material details...",
+        "Extracting Master Formula data...",
+        "Extracting Storage & Shipping data...",
+        "Preparing review form..."
+      ];
+      let i = 0;
+      setLoadingText(messages[0]);
+      setProgressValue(10);
+      const intv = setInterval(() => {
+        i++;
+        if (i < messages.length) {
+          setLoadingText(messages[i]);
+          setProgressValue(10 + (i * 20));
+        } else {
+          setProgressValue(95);
+        }
+      }, 600);
+      return () => clearInterval(intv);
+    }
+  }, [extractMutation.isPending]);
+
+  // Loading text effect for generation
+  useEffect(() => {
+    if (generateMutation.isPending) {
+      setStep(3); // move to step 3 when generation starts
+      const messages = [
+        "Generating PDF...",
+        "Uploading to Azure Blob Storage...",
+        "Preparing download..."
+      ];
+      let i = 0;
+      setLoadingText(messages[0]);
+      setProgressValue(30);
+      const intv = setInterval(() => {
+        i++;
+        if (i < messages.length) {
+          setLoadingText(messages[i]);
+          setProgressValue(30 + (i * 30));
+        } else {
+          setProgressValue(95);
+        }
+      }, 800);
+      return () => clearInterval(intv);
+    }
+  }, [generateMutation.isPending]);
+
+  // Generate Action
+  const handleGenerate = (values: ReviewFormValues) => {
+    // Exclude distributed_by for the API
+    const { distributed_by, ...submitData } = values;
+    
+    generateMutation.mutate(
+      { data: submitData },
+      {
+        onSuccess: (res) => {
+          if (res.success) {
+            setGenerateResult(res);
+            setStep(4);
+          } else {
+            toast({ title: "Generation Failed", description: res.message || "Failed to generate label.", variant: "destructive" });
+            setStep(2); // Go back to review
+          }
+        },
+        onError: (err: any) => {
+          toast({ 
+            title: "Generation Error", 
+            description: err?.data?.detail || err?.message || "An unexpected error occurred.", 
+            variant: "destructive" 
+          });
+          setStep(2);
+        }
+      }
+    );
+  };
+
+  const handleReset = () => {
+    setStep(1);
+    setMaterialNumber("");
+    setFormulaPdf(null);
+    setStoragePdf(null);
+    setExtractedData(null);
+    setGenerateResult(null);
+  };
+
+  return (
+    <div className="min-h-screen w-full bg-background flex flex-col font-sans">
+      <header className="bg-card border-b border-border px-6 py-4 flex items-center justify-between shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="h-8 w-8 bg-primary rounded shadow-sm flex items-center justify-center text-primary-foreground font-bold font-mono tracking-tight">K</div>
+          <h1 className="text-xl font-bold tracking-tight text-card-foreground">Shipper Label Generator</h1>
+        </div>
+        <div className="text-sm font-medium text-muted-foreground flex items-center gap-1">
+          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          System Operational
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-5xl w-full mx-auto p-6 md:p-8">
+        
+        {/* Stepper */}
+        <div className="mb-10 flex items-center justify-between max-w-3xl mx-auto relative before:absolute before:inset-0 before:top-1/2 before:-translate-y-1/2 before:h-0.5 before:bg-border before:z-0">
+          {[
+            { num: 1, label: "Upload Documents" },
+            { num: 2, label: "Review Data" },
+            { num: 3, label: "Generate Label" },
+            { num: 4, label: "Complete" }
+          ].map((s) => (
+            <div key={s.num} className="relative z-10 flex flex-col items-center gap-2 bg-background px-2">
+              <div className={`h-8 w-8 rounded-full flex items-center justify-center text-sm font-bold border-2 transition-colors duration-200 ${
+                step > s.num ? "bg-primary border-primary text-primary-foreground" :
+                step === s.num ? "bg-card border-primary text-primary" :
+                "bg-card border-border text-muted-foreground"
+              }`}>
+                {step > s.num ? <CheckCircle2 className="w-4 h-4" /> : s.num}
+              </div>
+              <span className={`text-xs font-semibold uppercase tracking-wider ${
+                step >= s.num ? "text-foreground" : "text-muted-foreground"
+              }`}>{s.label}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Step 1: Upload Documents */}
+        {step === 1 && (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
+            <Card className="shadow-md border-border/60">
+              <CardHeader className="bg-muted/40 border-b border-border/40 pb-4">
+                <CardTitle>Required Documents</CardTitle>
+                <CardDescription>Provide the material number and associated PDFs to extract shipper label data.</CardDescription>
+              </CardHeader>
+              <CardContent className="p-6 space-y-8">
+                
+                <div className="space-y-2 max-w-md">
+                  <Label htmlFor="material-number" className="font-semibold text-foreground">Material Number</Label>
+                  <Input 
+                    id="material-number"
+                    data-testid="input-material-number"
+                    placeholder="e.g. MAT-839201" 
+                    value={materialNumber}
+                    onChange={(e) => setMaterialNumber(e.target.value)}
+                    className="font-mono bg-background"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {/* Master Formula PDF */}
+                  <div className="space-y-2">
+                    <Label className="font-semibold text-foreground">Master Formula PDF</Label>
+                    <div 
+                      className={`border-2 border-dashed rounded-lg p-6 flex flex-col items-center justify-center text-center transition-colors ${formulaPdf ? 'border-primary/50 bg-primary/5' : 'border-border hover:border-primary/30 hover:bg-muted/50'} cursor-pointer h-40 relative`}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => handleFileDrop(e, setFormulaPdf)}
+                      onClick={() => document.getElementById('formula-upload')?.click()}
+                      data-testid="dropzone-formula"
+                    >
+                      <input 
+                        id="formula-upload" 
+                        type="file" 
+                        accept="application/pdf" 
+                        className="hidden" 
+                        onChange={(e) => handleFileSelect(e, setFormulaPdf)} 
+                      />
+                      {formulaPdf ? (
+                        <div className="flex flex-col items-center gap-2">
+                          <File className="w-8 h-8 text-primary" />
+                          <div className="text-sm font-medium truncate max-w-[200px]">{formulaPdf.name}</div>
+                          <div className="text-xs text-muted-foreground">{(formulaPdf.size / 1024 / 1024).toFixed(2)} MB</div>
+                          <Button 
+                            variant="ghost" 
+                            size="icon" 
+                            className="absolute top-2 right-2 h-6 w-6 text-muted-foreground hover:text-destructive"
+                            onClick={(e) => { e.stopPropagation(); setFormulaPdf(null); }}
+                            data-testid="button-remove-formula"
+                          >
+                            <X className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                          <FileUp className="w-8 h-8 mb-1 opacity-70" />
+                          <div className="text-sm font-medium">Drop PDF here or click to browse</div>
+                          <div className="text-xs">Max 50MB</div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Storage PDF */}
+                  <div className="space-y-2">
+                    <Label className="font-semibold text-foreground">Storage & Shipping PDF</Label>
+                    <div 
+                      className={`border-2 border-dashed rounded-lg p-6 flex flex-col items-center justify-center text-center transition-colors ${storagePdf ? 'border-primary/50 bg-primary/5' : 'border-border hover:border-primary/30 hover:bg-muted/50'} cursor-pointer h-40 relative`}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => handleFileDrop(e, setStoragePdf)}
+                      onClick={() => document.getElementById('storage-upload')?.click()}
+                      data-testid="dropzone-storage"
+                    >
+                      <input 
+                        id="storage-upload" 
+                        type="file" 
+                        accept="application/pdf" 
+                        className="hidden" 
+                        onChange={(e) => handleFileSelect(e, setStoragePdf)} 
+                      />
+                      {storagePdf ? (
+                        <div className="flex flex-col items-center gap-2">
+                          <File className="w-8 h-8 text-primary" />
+                          <div className="text-sm font-medium truncate max-w-[200px]">{storagePdf.name}</div>
+                          <div className="text-xs text-muted-foreground">{(storagePdf.size / 1024 / 1024).toFixed(2)} MB</div>
+                          <Button 
+                            variant="ghost" 
+                            size="icon" 
+                            className="absolute top-2 right-2 h-6 w-6 text-muted-foreground hover:text-destructive"
+                            onClick={(e) => { e.stopPropagation(); setStoragePdf(null); }}
+                            data-testid="button-remove-storage"
+                          >
+                            <X className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                          <FileUp className="w-8 h-8 mb-1 opacity-70" />
+                          <div className="text-sm font-medium">Drop PDF here or click to browse</div>
+                          <div className="text-xs">Max 50MB</div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {extractMutation.isPending && (
+                  <div className="bg-muted/50 rounded-md p-4 space-y-3 mt-6">
+                    <div className="flex justify-between text-sm font-medium">
+                      <span className="text-primary">{loadingText}</span>
+                      <span className="text-muted-foreground font-mono">{progressValue}%</span>
+                    </div>
+                    <Progress value={progressValue} className="h-2" />
+                  </div>
+                )}
+
+              </CardContent>
+              <CardFooter className="bg-muted/20 border-t border-border/40 p-6 flex justify-end">
+                <Button 
+                  onClick={handleExtract} 
+                  disabled={!canExtract || extractMutation.isPending}
+                  className="font-semibold shadow-sm"
+                  data-testid="button-extract-data"
+                >
+                  {extractMutation.isPending ? (
+                    <>
+                      <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+                      Extracting...
+                    </>
+                  ) : (
+                    <>
+                      Extract Data
+                      <ChevronRight className="ml-2 h-4 w-4" />
+                    </>
+                  )}
+                </Button>
+              </CardFooter>
+            </Card>
+          </div>
+        )}
+
+        {/* Step 2: Review Data */}
+        {step === 2 && extractedData && (
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
+            <ReviewForm 
+              initialData={extractedData} 
+              onBack={() => setStep(1)} 
+              onSubmit={handleGenerate}
+              isSubmitting={generateMutation.isPending}
+            />
+          </div>
+        )}
+
+        {/* Step 3: Generation Loading (Shows intermediate screen while mutating) */}
+        {step === 3 && (
+           <div className="py-20 flex flex-col items-center justify-center animate-in fade-in duration-300 max-w-md mx-auto text-center space-y-8">
+              <div className="relative">
+                <div className="w-20 h-20 border-4 border-muted rounded-full"></div>
+                <div className="w-20 h-20 border-4 border-primary rounded-full absolute top-0 left-0 border-t-transparent animate-spin"></div>
+                <File className="w-8 h-8 text-primary absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" />
+              </div>
+              <div className="space-y-2 w-full">
+                <h3 className="text-xl font-bold tracking-tight text-foreground">{loadingText}</h3>
+                <Progress value={progressValue} className="h-2 w-full" />
+              </div>
+           </div>
+        )}
+
+        {/* Step 4: Complete */}
+        {step === 4 && generateResult && (
+          <div className="py-12 animate-in zoom-in-95 duration-500 max-w-2xl mx-auto">
+            <Card className="border-border shadow-lg overflow-hidden">
+              <div className="bg-emerald-500/10 border-b border-emerald-500/20 p-8 flex flex-col items-center text-center">
+                <div className="w-16 h-16 bg-emerald-500 text-white rounded-full flex items-center justify-center mb-6 shadow-md">
+                  <CheckCircle2 className="w-8 h-8" />
+                </div>
+                <h2 className="text-2xl font-bold text-foreground mb-2" data-testid="heading-success">Shipper Label Generated Successfully</h2>
+                <p className="text-muted-foreground">The PDF has been generated and uploaded to Azure Blob Storage.</p>
+              </div>
+              
+              <CardContent className="p-8 space-y-6">
+                <div className="bg-muted/40 rounded-lg border border-border p-4 font-mono text-sm space-y-3">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-muted-foreground text-xs uppercase tracking-wider font-sans font-semibold">File Name</span>
+                    <span className="text-foreground break-all" data-testid="text-filename">{generateResult.file_name}</span>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-muted-foreground text-xs uppercase tracking-wider font-sans font-semibold">Storage Path</span>
+                    <span className="text-foreground break-all text-xs" data-testid="text-blobpath">{generateResult.blob_path}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-4 pt-2">
+                  <Button 
+                    className="flex-1 font-semibold" 
+                    size="lg"
+                    asChild
+                    data-testid="button-download-pdf"
+                  >
+                    <a href={`/api/v1/shipper/download/${generateResult.document_id}`} target="_blank" rel="noopener noreferrer">
+                      <Download className="w-5 h-5 mr-2" />
+                      Download PDF
+                    </a>
+                  </Button>
+                  <Button 
+                    variant="outline" 
+                    className="flex-1 font-semibold" 
+                    size="lg"
+                    onClick={handleReset}
+                    data-testid="button-generate-another"
+                  >
+                    Generate Another Label
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )}
+
+      </main>
+    </div>
+  );
+}
+
+// Separate component for the Review Form to keep things clean and isolate form state
+function ReviewForm({ 
+  initialData, 
+  onBack, 
+  onSubmit, 
+  isSubmitting 
+}: { 
+  initialData: ShipperData; 
+  onBack: () => void; 
+  onSubmit: (values: ReviewFormValues) => void;
+  isSubmitting: boolean;
+}) {
+  const form = useForm<ReviewFormValues>({
+    resolver: zodResolver(reviewSchema),
+    defaultValues: {
+      product_name: initialData.product_name || "",
+      gtin: initialData.gtin || "",
+      quantity: initialData.quantity || "",
+      inner_pack: initialData.inner_pack || "",
+      material_number: initialData.material_number || "",
+      label_specification: initialData.label_specification || "",
+      storage_requirements: initialData.storage_requirements || "",
+      batch_number: initialData.batch_number || "",
+      expiration_date: initialData.expiration_date || "",
+      active_ingredient: initialData.active_ingredient || "",
+      distributed_by: initialData.distributed_by || "Kenvue Inc., Skillman, NJ 08558",
+    }
+  });
+
+  return (
+    <Card className="shadow-md border-border/60">
+      <CardHeader className="bg-muted/40 border-b border-border/40 pb-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <CardTitle>Review Extracted Data</CardTitle>
+            <CardDescription>Verify the extracted information before generating the shipper label.</CardDescription>
+          </div>
+          <AlertCircle className="w-5 h-5 text-primary opacity-70" />
+        </div>
+      </CardHeader>
+      
+      <Form {...form}>
+        <form onSubmit={form.handleSubmit(onSubmit)}>
+          <CardContent className="p-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-6">
+              
+              {/* Left Column */}
+              <div className="space-y-5">
+                <FormField control={form.control} name="product_name" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="font-semibold text-foreground">Product Name</FormLabel>
+                    <FormControl><Input {...field} data-testid="input-product-name" /></FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+                <div className="grid grid-cols-2 gap-4">
+                  <FormField control={form.control} name="gtin" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="font-semibold text-foreground">GTIN</FormLabel>
+                      <FormControl><Input {...field} className="font-mono" data-testid="input-gtin" /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="material_number" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="font-semibold text-foreground">Material Number</FormLabel>
+                      <FormControl><Input {...field} className="font-mono" data-testid="input-material" /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <FormField control={form.control} name="quantity" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="font-semibold text-foreground">Quantity Per Case</FormLabel>
+                      <FormControl><Input {...field} data-testid="input-quantity" /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                  <FormField control={form.control} name="inner_pack" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="font-semibold text-foreground">Inner Pack</FormLabel>
+                      <FormControl><Input {...field} data-testid="input-innerpack" /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                </div>
+                <FormField control={form.control} name="label_specification" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="font-semibold text-foreground">Label Spec Number</FormLabel>
+                    <FormControl><Input {...field} className="font-mono" data-testid="input-labelspec" /></FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+              </div>
+
+              {/* Right Column */}
+              <div className="space-y-5">
+                <FormField control={form.control} name="batch_number" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="font-semibold text-foreground">Batch/Lot Number</FormLabel>
+                    <FormControl><Input {...field} className="font-mono" data-testid="input-batch" /></FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+                <FormField control={form.control} name="expiration_date" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="font-semibold text-foreground">Expiration Date</FormLabel>
+                    <FormControl><Input {...field} placeholder="MM/YYYY" data-testid="input-expiration" /></FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+                <FormField control={form.control} name="active_ingredient" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="font-semibold text-foreground">Active Ingredient</FormLabel>
+                    <FormControl><Input {...field} data-testid="input-active" /></FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+                <FormField control={form.control} name="storage_requirements" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="font-semibold text-foreground">Storage Requirements</FormLabel>
+                    <FormControl><Textarea {...field} className="resize-none h-24" data-testid="input-storage" /></FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+              </div>
+            </div>
+
+            <div className="mt-8 pt-6 border-t border-border">
+              <FormField control={form.control} name="distributed_by" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="font-semibold text-foreground">Distributed By (Read-only)</FormLabel>
+                  <FormControl>
+                    <Input {...field} readOnly className="bg-muted text-muted-foreground font-medium" data-testid="input-distributedby" />
+                  </FormControl>
+                </FormItem>
+              )} />
+            </div>
+
+          </CardContent>
+          <CardFooter className="bg-muted/20 border-t border-border/40 p-6 flex justify-between">
+            <Button 
+              type="button" 
+              variant="outline" 
+              onClick={onBack}
+              disabled={isSubmitting}
+              data-testid="button-back"
+            >
+              Back
+            </Button>
+            <Button 
+              type="submit" 
+              disabled={isSubmitting}
+              className="font-semibold shadow-sm"
+              data-testid="button-generate"
+            >
+              Generate Shipper Label
+            </Button>
+          </CardFooter>
+        </form>
+      </Form>
+    </Card>
+  );
+}

@@ -3,13 +3,15 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Shipper Label Generator API specification
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: shipper
+    description: Shipper label generation operations
 paths:
   /healthz:
     get:
@@ -24,6 +26,135 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /v1/health:
+    get:
+      operationId: shipperHealthCheck
+      tags: [health]
+      summary: Shipper service health check
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /v1/shipper/extract:
+    post:
+      operationId: extractShipperData
+      tags: [shipper]
+      summary: Extract data from PDFs and database
+      description: Accepts material number and two PDFs, extracts combined data for review
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/ShipperExtractForm"
+      responses:
+        "200":
+          description: Extracted data ready for review
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExtractResponse"
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Material not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: File too large
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: Unsupported file type
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Extraction failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/shipper/generate:
+    post:
+      operationId: generateShipperLabel
+      tags: [shipper]
+      summary: Generate shipper label PDF
+      description: Accepts reviewed data, generates PDF and uploads to Azure Blob Storage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShipperDataInput"
+      responses:
+        "200":
+          description: Label generated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateResponse"
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Generation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Azure service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/shipper/download/{document_id}:
+    get:
+      operationId: downloadShipperLabel
+      tags: [shipper]
+      summary: Download generated shipper label PDF
+      parameters:
+        - name: document_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: PDF file download
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: Document not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +164,123 @@ components:
           type: string
       required:
         - status
-
+    ShipperExtractForm:
+      type: object
+      required: [material_number, formula_pdf, storage_pdf]
+      properties:
+        material_number:
+          type: string
+          description: The material number to look up in the database
+        formula_pdf:
+          type: string
+          format: binary
+          description: Master Formula PDF file
+        storage_pdf:
+          type: string
+          format: binary
+          description: Storage and Shipping PDF file
+    ShipperData:
+      type: object
+      required:
+        - product_name
+        - gtin
+        - quantity
+        - inner_pack
+        - material_number
+        - label_specification
+        - storage_requirements
+        - batch_number
+        - expiration_date
+        - active_ingredient
+        - distributed_by
+      properties:
+        product_name:
+          type: string
+        gtin:
+          type: string
+        quantity:
+          type: string
+        inner_pack:
+          type: string
+        material_number:
+          type: string
+        label_specification:
+          type: string
+        storage_requirements:
+          type: string
+        batch_number:
+          type: string
+        expiration_date:
+          type: string
+        active_ingredient:
+          type: string
+        distributed_by:
+          type: string
+    ShipperDataInput:
+      type: object
+      required:
+        - product_name
+        - gtin
+        - quantity
+        - inner_pack
+        - material_number
+        - label_specification
+        - storage_requirements
+        - batch_number
+        - expiration_date
+        - active_ingredient
+      properties:
+        product_name:
+          type: string
+        gtin:
+          type: string
+        quantity:
+          type: string
+        inner_pack:
+          type: string
+        material_number:
+          type: string
+        label_specification:
+          type: string
+        storage_requirements:
+          type: string
+        batch_number:
+          type: string
+        expiration_date:
+          type: string
+        active_ingredient:
+          type: string
+    ExtractResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/ShipperData"
+    GenerateResponse:
+      type: object
+      required: [success, message, document_id, file_name, blob_path, download_url]
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        document_id:
+          type: string
+        file_name:
+          type: string
+        blob_path:
+          type: string
+        download_url:
+          type: string
+    ErrorResponse:
+      type: object
+      required: [success, detail, error_code]
+      properties:
+        success:
+          type: boolean
+        detail:
+          type: string
+        error_code:
+          type: string
