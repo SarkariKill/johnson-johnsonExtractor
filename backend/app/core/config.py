@@ -4,8 +4,8 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     azure_storage_connection_string: str = ""
-    azure_storage_container_name: str = "shipper-labels"
-    azure_storage_input_folder: str = "input"
+    azure_blob_container_name: str = "uploaded-files"
+    azure_blob_target_folder: str = "input"
     cors_origins: str = "*"
     max_file_size_mb: int = 50
 

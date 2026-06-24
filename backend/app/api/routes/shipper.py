@@ -140,7 +140,7 @@ async def generate_shipper_label(input_data: ShipperDataInput) -> GenerateRespon
 
         mat = _sanitize_path_segment(input_data.material_number)
         batch = _sanitize_path_segment(input_data.batch_number)
-        folder = settings.azure_storage_input_folder
+        folder = settings.azure_blob_target_folder
         blob_name = f"{folder}/{mat}/{batch}/final_shipper.pdf"
 
         try:

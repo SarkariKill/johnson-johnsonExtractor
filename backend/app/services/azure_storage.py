@@ -39,7 +39,7 @@ def upload_pdf_to_blob(output_path: str, blob_name: str) -> str:
         raise AzureUploadError(f"Local file not found: {output_path}")
 
     connection_string = settings.azure_storage_connection_string
-    container_name = settings.azure_storage_container_name
+    container_name = settings.azure_blob_container_name
 
     if not connection_string:
         # --- STUB: Azure not configured, return a fake blob path ---
