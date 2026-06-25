@@ -22,8 +22,10 @@ import type {
 import type {
   ErrorResponse,
   ExtractResponse,
+  FileListResponse,
   GenerateResponse,
   HealthStatus,
+  ListShipperFilesParams,
   ShipperDataInput,
   ShipperExtractForm
 } from './api.schemas';
@@ -342,6 +344,91 @@ export const useGenerateShipperLabel = <TError = ErrorType<ErrorResponse>,
       > => {
       return useMutation(getGenerateShipperLabelMutationOptions(options));
     }
+
+export const getListShipperFilesUrl = (params: ListShipperFilesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/shipper/files?${stringifiedParams}` : `/api/v1/shipper/files`
+}
+
+/**
+ * Returns all Azure Blob Storage files last modified between start_date and end_date (inclusive)
+ * @summary List files updated between two dates
+ */
+export const listShipperFiles = async (params: ListShipperFilesParams, options?: RequestInit): Promise<FileListResponse> => {
+
+  return customFetch<FileListResponse>(getListShipperFilesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListShipperFilesQueryKey = (params?: ListShipperFilesParams,) => {
+    return [
+    `/api/v1/shipper/files`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListShipperFilesQueryOptions = <TData = Awaited<ReturnType<typeof listShipperFiles>>, TError = ErrorType<ErrorResponse>>(params: ListShipperFilesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listShipperFiles>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListShipperFilesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listShipperFiles>>> = ({ signal }) => listShipperFiles(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listShipperFiles>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListShipperFilesQueryResult = NonNullable<Awaited<ReturnType<typeof listShipperFiles>>>
+export type ListShipperFilesQueryError = ErrorType<ErrorResponse>
+
+
+/**
+ * @summary List files updated between two dates
+ */
+
+export function useListShipperFiles<TData = Awaited<ReturnType<typeof listShipperFiles>>, TError = ErrorType<ErrorResponse>>(
+ params: ListShipperFilesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listShipperFiles>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListShipperFilesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
 
 export const getDownloadShipperLabelUrl = (documentId: string,) => {
 

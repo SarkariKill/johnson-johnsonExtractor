@@ -74,6 +74,14 @@ class GenerateResponse(BaseModel):
     download_url: str
 
 
+class FileListResponse(BaseModel):
+    success: bool
+    files: list[str]
+    total: int
+    start_date: str
+    end_date: str
+
+
 class ErrorResponse(BaseModel):
     success: bool = False
     detail: str

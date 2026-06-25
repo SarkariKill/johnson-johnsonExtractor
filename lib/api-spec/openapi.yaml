@@ -130,6 +130,44 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /v1/shipper/files:
+    get:
+      operationId: listShipperFiles
+      tags: [shipper]
+      summary: List files updated between two dates
+      description: Returns all Azure Blob Storage files last modified between start_date and end_date (inclusive)
+      parameters:
+        - name: start_date
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Start date in YYYY-MM-DD format
+        - name: end_date
+          in: query
+          required: true
+          schema:
+            type: string
+          description: End date in YYYY-MM-DD format (inclusive)
+      responses:
+        "200":
+          description: List of matching file paths
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileListResponse"
+        "400":
+          description: Invalid date parameters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Azure Blob Storage unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /v1/shipper/download/{document_id}:
     get:
       operationId: downloadShipperLabel
@@ -289,6 +327,26 @@ components:
           type: string
         download_url:
           type: string
+    FileListResponse:
+      type: object
+      required: [success, files, total, start_date, end_date]
+      properties:
+        success:
+          type: boolean
+        files:
+          type: array
+          items:
+            type: string
+          description: List of blob paths modified in the date range
+        total:
+          type: integer
+          description: Total number of matching files
+        start_date:
+          type: string
+          description: Start date used for the query (YYYY-MM-DD)
+        end_date:
+          type: string
+          description: End date used for the query (YYYY-MM-DD)
     ErrorResponse:
       type: object
       required: [success, detail, error_code]

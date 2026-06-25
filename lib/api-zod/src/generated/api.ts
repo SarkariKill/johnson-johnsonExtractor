@@ -85,6 +85,24 @@ export const GenerateShipperLabelResponse = zod.object({
 
 
 /**
+ * Returns all Azure Blob Storage files last modified between start_date and end_date (inclusive)
+ * @summary List files updated between two dates
+ */
+export const ListShipperFilesQueryParams = zod.object({
+  "start_date": zod.coerce.string().describe('Start date in YYYY-MM-DD format'),
+  "end_date": zod.coerce.string().describe('End date in YYYY-MM-DD format (inclusive)')
+})
+
+export const ListShipperFilesResponse = zod.object({
+  "success": zod.boolean(),
+  "files": zod.array(zod.string()).describe('List of blob paths modified in the date range'),
+  "total": zod.number().describe('Total number of matching files'),
+  "start_date": zod.string().describe('Start date used for the query (YYYY-MM-DD)'),
+  "end_date": zod.string().describe('End date used for the query (YYYY-MM-DD)')
+})
+
+
+/**
  * @summary Download generated shipper label PDF
  */
 export const DownloadShipperLabelParams = zod.object({

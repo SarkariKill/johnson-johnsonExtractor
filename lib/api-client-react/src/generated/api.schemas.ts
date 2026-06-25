@@ -68,9 +68,32 @@ export interface GenerateResponse {
   download_url: string;
 }
 
+export interface FileListResponse {
+  success: boolean;
+  /** List of blob paths modified in the date range */
+  files: string[];
+  /** Total number of matching files */
+  total: number;
+  /** Start date used for the query (YYYY-MM-DD) */
+  start_date: string;
+  /** End date used for the query (YYYY-MM-DD) */
+  end_date: string;
+}
+
 export interface ErrorResponse {
   success: boolean;
   detail: string;
   error_code: string;
 }
+
+export type ListShipperFilesParams = {
+/**
+ * Start date in YYYY-MM-DD format
+ */
+start_date: string;
+/**
+ * End date in YYYY-MM-DD format (inclusive)
+ */
+end_date: string;
+};
 

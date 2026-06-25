@@ -1,8 +1,8 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
-import { FileUp, File, X, CheckCircle2, Download, AlertCircle, RefreshCw, ChevronRight, TriangleAlert } from "lucide-react";
+import { FileUp, File, X, CheckCircle2, Download, AlertCircle, RefreshCw, ChevronRight, TriangleAlert, Search, Calendar } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 import { useExtractShipperData, useGenerateShipperLabel } from "@workspace/api-client-react";
@@ -14,7 +14,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Progress } from "@/components/ui/progress";
 
-// Data types from backend specs
 type MissingField = {
   field: string;
   label: string;
@@ -43,7 +42,6 @@ type GenerateResponse = {
   download_url: string;
 };
 
-// Form schema for the Review Step
 const reviewSchema = z.object({
   product_name: z.string().min(1, "Product name is required"),
   gtin: z.string().min(1, "GTIN is required"),
@@ -64,20 +62,16 @@ export default function App() {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const { toast } = useToast();
 
-  // State for Step 1
   const [materialNumber, setMaterialNumber] = useState("");
   const [formulaPdf, setFormulaPdf] = useState<File | null>(null);
   const [storagePdf, setStoragePdf] = useState<File | null>(null);
-  
   const [extractedData, setExtractedData] = useState<ShipperData | null>(null);
   const [missingFields, setMissingFields] = useState<MissingField[]>([]);
   const [generateResult, setGenerateResult] = useState<GenerateResponse | null>(null);
 
-  // Hooks
   const extractMutation = useExtractShipperData();
   const generateMutation = useGenerateShipperLabel();
 
-  // Loading sequence text
   const [loadingText, setLoadingText] = useState("");
   const [progressValue, setProgressValue] = useState(0);
 
@@ -115,10 +109,8 @@ export default function App() {
 
   const canExtract = materialNumber.trim() !== "" && formulaPdf !== null && storagePdf !== null;
 
-  // Extract Action
   const handleExtract = () => {
     if (!canExtract) return;
-    
     extractMutation.mutate(
       {
         data: {
@@ -138,17 +130,17 @@ export default function App() {
           }
         },
         onError: (err: any) => {
-          toast({ 
-            title: "Extraction Error", 
-            description: err?.data?.detail || err?.message || "An unexpected error occurred during extraction.", 
-            variant: "destructive" 
+          toast({
+            title: "Extraction Error",
+            description: err?.data?.detail || err?.message || "An unexpected error occurred during extraction.",
+            variant: "destructive"
           });
         }
       }
     );
   };
 
-  // Loading text effect for extraction
+  // Extraction loading animation
   useEffect(() => {
     if (!extractMutation.isPending) return;
     const messages = [
@@ -173,10 +165,9 @@ export default function App() {
     return () => clearInterval(intv);
   }, [extractMutation.isPending]);
 
-  // Loading text effect for generation
+  // Generation loading animation — driven by step === 3
   useEffect(() => {
-    if (!generateMutation.isPending) return;
-    setStep(3); // move to step 3 when generation starts
+    if (step !== 3) return;
     const messages = [
       "Generating PDF...",
       "Uploading to Azure Blob Storage...",
@@ -195,13 +186,17 @@ export default function App() {
       }
     }, 800);
     return () => clearInterval(intv);
-  }, [generateMutation.isPending]);
+  }, [step]);
 
-  // Generate Action
+  // Generate Action — immediately move to step 3 so the screen transitions before the API call
   const handleGenerate = (values: ReviewFormValues) => {
-    // Exclude distributed_by for the API
     const { distributed_by, ...submitData } = values;
-    
+
+    // Move to Step 3 immediately so the user sees the loading screen
+    setStep(3);
+    setLoadingText("Generating PDF...");
+    setProgressValue(30);
+
     generateMutation.mutate(
       { data: submitData },
       {
@@ -211,14 +206,14 @@ export default function App() {
             setStep(4);
           } else {
             toast({ title: "Generation Failed", description: res.message || "Failed to generate label.", variant: "destructive" });
-            setStep(2); // Go back to review
+            setStep(2);
           }
         },
         onError: (err: any) => {
-          toast({ 
-            title: "Generation Error", 
-            description: err?.data?.detail || err?.message || "An unexpected error occurred.", 
-            variant: "destructive" 
+          toast({
+            title: "Generation Error",
+            description: err?.data?.detail || err?.message || "An unexpected error occurred.",
+            variant: "destructive"
           });
           setStep(2);
         }
@@ -250,7 +245,7 @@ export default function App() {
       </header>
 
       <main className="flex-1 max-w-5xl w-full mx-auto p-6 md:p-8">
-        
+
         {/* Stepper */}
         <div className="mb-10 flex items-center justify-between max-w-3xl mx-auto relative before:absolute before:inset-0 before:top-1/2 before:-translate-y-1/2 before:h-0.5 before:bg-border before:z-0">
           {[
@@ -283,13 +278,13 @@ export default function App() {
                 <CardDescription>Provide the material number and associated PDFs to extract shipper label data.</CardDescription>
               </CardHeader>
               <CardContent className="p-6 space-y-8">
-                
+
                 <div className="space-y-2 max-w-md">
                   <Label htmlFor="material-number" className="font-semibold text-foreground">Material Number</Label>
-                  <Input 
+                  <Input
                     id="material-number"
                     data-testid="input-material-number"
-                    placeholder="e.g. MAT-839201" 
+                    placeholder="e.g. 0304491506"
                     value={materialNumber}
                     onChange={(e) => setMaterialNumber(e.target.value)}
                     className="font-mono bg-background"
@@ -300,28 +295,28 @@ export default function App() {
                   {/* Master Formula PDF */}
                   <div className="space-y-2">
                     <Label className="font-semibold text-foreground">Master Formula PDF</Label>
-                    <div 
+                    <div
                       className={`border-2 border-dashed rounded-lg p-6 flex flex-col items-center justify-center text-center transition-colors ${formulaPdf ? 'border-primary/50 bg-primary/5' : 'border-border hover:border-primary/30 hover:bg-muted/50'} cursor-pointer h-40 relative`}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={(e) => handleFileDrop(e, setFormulaPdf)}
                       onClick={() => document.getElementById('formula-upload')?.click()}
                       data-testid="dropzone-formula"
                     >
-                      <input 
-                        id="formula-upload" 
-                        type="file" 
-                        accept="application/pdf" 
-                        className="hidden" 
-                        onChange={(e) => handleFileSelect(e, setFormulaPdf)} 
+                      <input
+                        id="formula-upload"
+                        type="file"
+                        accept="application/pdf"
+                        className="hidden"
+                        onChange={(e) => handleFileSelect(e, setFormulaPdf)}
                       />
                       {formulaPdf ? (
                         <div className="flex flex-col items-center gap-2">
                           <File className="w-8 h-8 text-primary" />
                           <div className="text-sm font-medium truncate max-w-[200px]">{formulaPdf.name}</div>
                           <div className="text-xs text-muted-foreground">{(formulaPdf.size / 1024 / 1024).toFixed(2)} MB</div>
-                          <Button 
-                            variant="ghost" 
-                            size="icon" 
+                          <Button
+                            variant="ghost"
+                            size="icon"
                             className="absolute top-2 right-2 h-6 w-6 text-muted-foreground hover:text-destructive"
                             onClick={(e) => { e.stopPropagation(); setFormulaPdf(null); }}
                             data-testid="button-remove-formula"
@@ -342,28 +337,28 @@ export default function App() {
                   {/* Storage PDF */}
                   <div className="space-y-2">
                     <Label className="font-semibold text-foreground">Storage & Shipping PDF</Label>
-                    <div 
+                    <div
                       className={`border-2 border-dashed rounded-lg p-6 flex flex-col items-center justify-center text-center transition-colors ${storagePdf ? 'border-primary/50 bg-primary/5' : 'border-border hover:border-primary/30 hover:bg-muted/50'} cursor-pointer h-40 relative`}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={(e) => handleFileDrop(e, setStoragePdf)}
                       onClick={() => document.getElementById('storage-upload')?.click()}
                       data-testid="dropzone-storage"
                     >
-                      <input 
-                        id="storage-upload" 
-                        type="file" 
-                        accept="application/pdf" 
-                        className="hidden" 
-                        onChange={(e) => handleFileSelect(e, setStoragePdf)} 
+                      <input
+                        id="storage-upload"
+                        type="file"
+                        accept="application/pdf"
+                        className="hidden"
+                        onChange={(e) => handleFileSelect(e, setStoragePdf)}
                       />
                       {storagePdf ? (
                         <div className="flex flex-col items-center gap-2">
                           <File className="w-8 h-8 text-primary" />
                           <div className="text-sm font-medium truncate max-w-[200px]">{storagePdf.name}</div>
                           <div className="text-xs text-muted-foreground">{(storagePdf.size / 1024 / 1024).toFixed(2)} MB</div>
-                          <Button 
-                            variant="ghost" 
-                            size="icon" 
+                          <Button
+                            variant="ghost"
+                            size="icon"
                             className="absolute top-2 right-2 h-6 w-6 text-muted-foreground hover:text-destructive"
                             onClick={(e) => { e.stopPropagation(); setStoragePdf(null); }}
                             data-testid="button-remove-storage"
@@ -394,8 +389,8 @@ export default function App() {
 
               </CardContent>
               <CardFooter className="bg-muted/20 border-t border-border/40 p-6 flex justify-end">
-                <Button 
-                  onClick={handleExtract} 
+                <Button
+                  onClick={handleExtract}
                   disabled={!canExtract || extractMutation.isPending}
                   className="font-semibold shadow-sm"
                   data-testid="button-extract-data"
@@ -420,17 +415,17 @@ export default function App() {
         {/* Step 2: Review Data */}
         {step === 2 && extractedData && (
           <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
-            <ReviewForm 
-              initialData={extractedData} 
+            <ReviewForm
+              initialData={extractedData}
               missingFields={missingFields}
-              onBack={() => setStep(1)} 
+              onBack={() => setStep(1)}
               onSubmit={handleGenerate}
               isSubmitting={generateMutation.isPending}
             />
           </div>
         )}
 
-        {/* Step 3: Generation Loading (Shows intermediate screen while mutating) */}
+        {/* Step 3: Generation Loading */}
         {step === 3 && (
            <div className="py-20 flex flex-col items-center justify-center animate-in fade-in duration-300 max-w-md mx-auto text-center space-y-8">
               <div className="relative">
@@ -447,16 +442,18 @@ export default function App() {
 
         {/* Step 4: Complete */}
         {step === 4 && generateResult && (
-          <div className="py-12 animate-in zoom-in-95 duration-500 max-w-2xl mx-auto">
+          <div className="space-y-6 animate-in zoom-in-95 duration-500 max-w-2xl mx-auto">
+
+            {/* Success card */}
             <Card className="border-border shadow-lg overflow-hidden">
               <div className="bg-emerald-500/10 border-b border-emerald-500/20 p-8 flex flex-col items-center text-center">
                 <div className="w-16 h-16 bg-emerald-500 text-white rounded-full flex items-center justify-center mb-6 shadow-md">
                   <CheckCircle2 className="w-8 h-8" />
                 </div>
                 <h2 className="text-2xl font-bold text-foreground mb-2" data-testid="heading-success">Shipper Label Generated Successfully</h2>
-                <p className="text-muted-foreground">The PDF has been generated and uploaded to Azure Blob Storage.</p>
+                <p className="text-muted-foreground">The PDF has been generated and is uploading to Azure Blob Storage.</p>
               </div>
-              
+
               <CardContent className="p-8 space-y-6">
                 <div className="bg-muted/40 rounded-lg border border-border p-4 font-mono text-sm space-y-3">
                   <div className="flex flex-col gap-1">
@@ -470,8 +467,8 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-4 pt-2">
-                  <Button 
-                    className="flex-1 font-semibold" 
+                  <Button
+                    className="flex-1 font-semibold"
                     size="lg"
                     asChild
                     data-testid="button-download-pdf"
@@ -481,9 +478,9 @@ export default function App() {
                       Download PDF
                     </a>
                   </Button>
-                  <Button 
-                    variant="outline" 
-                    className="flex-1 font-semibold" 
+                  <Button
+                    variant="outline"
+                    className="flex-1 font-semibold"
                     size="lg"
                     onClick={handleReset}
                     data-testid="button-generate-another"
@@ -493,6 +490,10 @@ export default function App() {
                 </div>
               </CardContent>
             </Card>
+
+            {/* Date-range file finder */}
+            <FileFinder />
+
           </div>
         )}
 
@@ -501,17 +502,142 @@ export default function App() {
   );
 }
 
-// Separate component for the Review Form to keep things clean and isolate form state
-function ReviewForm({ 
+
+// ---------------------------------------------------------------------------
+// File Finder: search Azure Blob Storage files by date range
+// ---------------------------------------------------------------------------
+function FileFinder() {
+  const today = new Date().toISOString().split("T")[0];
+  const [startDate, setStartDate] = useState(today);
+  const [endDate, setEndDate] = useState(today);
+  const [files, setFiles] = useState<string[] | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { toast } = useToast();
+
+  const handleSearch = useCallback(async () => {
+    if (!startDate || !endDate) return;
+    setIsLoading(true);
+    setError(null);
+    setFiles(null);
+
+    try {
+      const params = new URLSearchParams({ start_date: startDate, end_date: endDate });
+      const res = await fetch(`/api/v1/shipper/files?${params.toString()}`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `Server error (${res.status})`);
+      }
+      const data = await res.json();
+      setFiles(data.files ?? []);
+    } catch (err: any) {
+      const msg = err?.message || "Failed to retrieve files. Check Azure connection.";
+      setError(msg);
+      toast({ title: "Search Failed", description: msg, variant: "destructive" });
+    } finally {
+      setIsLoading(false);
+    }
+  }, [startDate, endDate, toast]);
+
+  return (
+    <Card className="border-border shadow-md">
+      <CardHeader className="bg-muted/40 border-b border-border/40 pb-4">
+        <div className="flex items-center gap-2">
+          <Calendar className="w-5 h-5 text-primary" />
+          <CardTitle className="text-base">Find Files by Date Range</CardTitle>
+        </div>
+        <CardDescription>List all files in Azure Blob Storage updated between two dates.</CardDescription>
+      </CardHeader>
+      <CardContent className="p-6 space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label className="font-semibold text-sm">Start Date</Label>
+            <Input
+              type="date"
+              value={startDate}
+              max={endDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="font-mono"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="font-semibold text-sm">End Date</Label>
+            <Input
+              type="date"
+              value={endDate}
+              min={startDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="font-mono"
+            />
+          </div>
+        </div>
+
+        <Button
+          onClick={handleSearch}
+          disabled={isLoading || !startDate || !endDate}
+          className="w-full font-semibold"
+        >
+          {isLoading ? (
+            <>
+              <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+              Searching...
+            </>
+          ) : (
+            <>
+              <Search className="mr-2 h-4 w-4" />
+              Find Files
+            </>
+          )}
+        </Button>
+
+        {error && (
+          <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {files !== null && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-semibold text-foreground">
+                {files.length === 0
+                  ? "No files found in this date range"
+                  : `${files.length} file${files.length !== 1 ? "s" : ""} found`}
+              </span>
+              <span className="text-xs text-muted-foreground font-mono">{startDate} → {endDate}</span>
+            </div>
+
+            {files.length > 0 && (
+              <div className="max-h-64 overflow-y-auto rounded-md border border-border bg-muted/30 divide-y divide-border/60">
+                {files.map((f, i) => (
+                  <div key={i} className="px-3 py-2 font-mono text-xs text-foreground hover:bg-muted/60 transition-colors break-all">
+                    {f}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+
+// ---------------------------------------------------------------------------
+// Review Form
+// ---------------------------------------------------------------------------
+function ReviewForm({
   initialData,
   missingFields,
-  onBack, 
-  onSubmit, 
-  isSubmitting 
-}: { 
+  onBack,
+  onSubmit,
+  isSubmitting
+}: {
   initialData: ShipperData;
   missingFields: MissingField[];
-  onBack: () => void; 
+  onBack: () => void;
   onSubmit: (values: ReviewFormValues) => void;
   isSubmitting: boolean;
 }) {
@@ -542,157 +668,186 @@ function ReviewForm({
         <div className="flex items-center justify-between">
           <div>
             <CardTitle>Review Extracted Data</CardTitle>
-            <CardDescription>Verify the extracted information before generating the shipper label.</CardDescription>
+            <CardDescription>Verify and edit the extracted data before generating the shipper label PDF.</CardDescription>
           </div>
-          <AlertCircle className="w-5 h-5 text-primary opacity-70" />
         </div>
+
+        {missingFields.length > 0 && (
+          <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-400/50 bg-amber-50 dark:bg-amber-950/20 px-4 py-3 text-sm text-amber-700 dark:text-amber-400">
+            <TriangleAlert className="h-4 w-4 mt-0.5 shrink-0" />
+            <div>
+              <span className="font-semibold">Manual input required: </span>
+              {missingFields.map((m, i) => (
+                <span key={m.field}>{m.label}{i < missingFields.length - 1 ? ", " : ""}</span>
+              ))}
+              {" could not be extracted from the PDFs."}
+            </div>
+          </div>
+        )}
       </CardHeader>
 
-      {missingFields.length > 0 && (
-        <div className="mx-6 mt-5 flex gap-3 rounded-lg border border-amber-400/50 bg-amber-50 dark:bg-amber-950/30 px-4 py-3">
-          <TriangleAlert className="h-5 w-5 shrink-0 text-amber-500 mt-0.5" />
-          <div>
-            <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">
-              {missingFields.length} field{missingFields.length > 1 ? "s" : ""} could not be extracted — please fill in manually
-            </p>
-            <ul className="mt-1 space-y-0.5">
-              {missingFields.map((f) => (
-                <li key={f.field} className="text-xs text-amber-700 dark:text-amber-400">• {f.label}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
-      
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)}>
-          <CardContent className="p-6">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-6">
-              
-              {/* Left Column */}
-              <div className="space-y-5">
-                <FormField control={form.control} name="product_name" render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="font-semibold text-foreground">Product Name</FormLabel>
-                    <FormControl><Input {...field} data-testid="input-product-name" className={missingKeys.has("product_name") ? warnClass : ""} /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField control={form.control} name="gtin" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="font-semibold text-foreground">GTIN</FormLabel>
-                      <FormControl><Input {...field} className={`font-mono ${missingKeys.has("gtin") ? warnClass : ""}`} data-testid="input-gtin" /></FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
-                  <FormField control={form.control} name="material_number" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="font-semibold text-foreground">Material Number</FormLabel>
-                      <FormControl><Input {...field} className={`font-mono ${missingKeys.has("material_number") ? warnClass : ""}`} data-testid="input-material" /></FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField control={form.control} name="quantity" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="font-semibold text-foreground">Quantity Per Case</FormLabel>
-                      <FormControl><Input {...field} data-testid="input-quantity" className={missingKeys.has("quantity") ? warnClass : ""} /></FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
-                  <FormField control={form.control} name="inner_pack" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="font-semibold text-foreground">Inner Pack</FormLabel>
-                      <FormControl><Input {...field} data-testid="input-innerpack" className={missingKeys.has("inner_pack") ? warnClass : ""} /></FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
-                </div>
-                <FormField control={form.control} name="label_specification" render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="font-semibold text-foreground">Label Spec Number</FormLabel>
-                    <FormControl><Input {...field} className={`font-mono ${missingKeys.has("label_specification") ? warnClass : ""}`} data-testid="input-labelspec" /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-              </div>
+          <CardContent className="p-6 space-y-6">
 
-              {/* Right Column */}
-              <div className="space-y-5">
-                <FormField control={form.control} name="batch_number" render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="font-semibold text-foreground flex items-center gap-1.5">
-                      Batch/Lot Number
-                      {missingKeys.has("batch_number") && <TriangleAlert className="h-3.5 w-3.5 text-amber-500" />}
-                    </FormLabel>
-                    <FormControl><Input {...field} className={`font-mono ${missingKeys.has("batch_number") ? warnClass : ""}`} data-testid="input-batch" /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                <FormField control={form.control} name="expiration_date" render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="font-semibold text-foreground flex items-center gap-1.5">
-                      Expiration Date
-                      {missingKeys.has("expiration_date") && <TriangleAlert className="h-3.5 w-3.5 text-amber-500" />}
-                    </FormLabel>
-                    <FormControl><Input {...field} placeholder="MM/YYYY" data-testid="input-expiration" className={missingKeys.has("expiration_date") ? warnClass : ""} /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                <FormField control={form.control} name="active_ingredient" render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="font-semibold text-foreground flex items-center gap-1.5">
-                      Active Ingredient
-                      {missingKeys.has("active_ingredient") && <TriangleAlert className="h-3.5 w-3.5 text-amber-500" />}
-                    </FormLabel>
-                    <FormControl><Input {...field} data-testid="input-active" className={missingKeys.has("active_ingredient") ? warnClass : ""} /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                <FormField control={form.control} name="storage_requirements" render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="font-semibold text-foreground flex items-center gap-1.5">
-                      Storage Requirements
-                      {missingKeys.has("storage_requirements") && <TriangleAlert className="h-3.5 w-3.5 text-amber-500" />}
-                    </FormLabel>
-                    <FormControl><Textarea {...field} className={`resize-none h-24 ${missingKeys.has("storage_requirements") ? warnClass : ""}`} data-testid="input-storage" /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-              </div>
-            </div>
-
-            <div className="mt-8 pt-6 border-t border-border">
-              <FormField control={form.control} name="distributed_by" render={({ field }) => (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <FormField control={form.control} name="product_name" render={({ field }) => (
                 <FormItem>
-                  <FormLabel className="font-semibold text-foreground">Distributed By (Read-only)</FormLabel>
+                  <FormLabel className="font-semibold flex items-center gap-1">
+                    Product Name and Description
+                    {missingKeys.has("product_name") && <TriangleAlert className="w-3.5 h-3.5 text-amber-500" />}
+                  </FormLabel>
                   <FormControl>
-                    <Input {...field} readOnly className="bg-muted text-muted-foreground font-medium" data-testid="input-distributedby" />
+                    <Input {...field} className={missingKeys.has("product_name") ? warnClass : ""} />
                   </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="gtin" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="font-semibold flex items-center gap-1">
+                    Shipper GTIN Barcode
+                    {missingKeys.has("gtin") && <TriangleAlert className="w-3.5 h-3.5 text-amber-500" />}
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} className={`font-mono ${missingKeys.has("gtin") ? warnClass : ""}`} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="quantity" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="font-semibold flex items-center gap-1">
+                    Quantity per Case
+                    {missingKeys.has("quantity") && <TriangleAlert className="w-3.5 h-3.5 text-amber-500" />}
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} className={missingKeys.has("quantity") ? warnClass : ""} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="inner_pack" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="font-semibold flex items-center gap-1">
+                    Inner Pack
+                    {missingKeys.has("inner_pack") && <TriangleAlert className="w-3.5 h-3.5 text-amber-500" />}
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} className={missingKeys.has("inner_pack") ? warnClass : ""} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="material_number" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="font-semibold flex items-center gap-1">
+                    Material Number
+                    {missingKeys.has("material_number") && <TriangleAlert className="w-3.5 h-3.5 text-amber-500" />}
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} className={`font-mono ${missingKeys.has("material_number") ? warnClass : ""}`} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="label_specification" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="font-semibold flex items-center gap-1">
+                    Label Direct Print Specification Number
+                    {missingKeys.has("label_specification") && <TriangleAlert className="w-3.5 h-3.5 text-amber-500" />}
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} className={`font-mono ${missingKeys.has("label_specification") ? warnClass : ""}`} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="storage_requirements" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="font-semibold flex items-center gap-1">
+                    Storage Requirements
+                    {missingKeys.has("storage_requirements") && <TriangleAlert className="w-3.5 h-3.5 text-amber-500" />}
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} className={missingKeys.has("storage_requirements") ? warnClass : ""} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="batch_number" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="font-semibold flex items-center gap-1">
+                    Batch / Lot Number
+                    {missingKeys.has("batch_number") && <TriangleAlert className="w-3.5 h-3.5 text-amber-500" />}
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} className={`font-mono ${missingKeys.has("batch_number") ? warnClass : ""}`} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="expiration_date" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="font-semibold flex items-center gap-1">
+                    Expiration Date
+                    {missingKeys.has("expiration_date") && <TriangleAlert className="w-3.5 h-3.5 text-amber-500" />}
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} placeholder="e.g. 12/2026" className={missingKeys.has("expiration_date") ? warnClass : ""} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )} />
+
+              <FormField control={form.control} name="active_ingredient" render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="font-semibold flex items-center gap-1">
+                    Active Ingredient
+                    {missingKeys.has("active_ingredient") && <TriangleAlert className="w-3.5 h-3.5 text-amber-500" />}
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} className={missingKeys.has("active_ingredient") ? warnClass : ""} />
+                  </FormControl>
+                  <FormMessage />
                 </FormItem>
               )} />
             </div>
 
+            {/* Read-only Distributed By */}
+            <div className="border border-border/50 rounded-lg p-4 bg-muted/20 space-y-2">
+              <Label className="font-semibold text-sm text-muted-foreground uppercase tracking-wider">Distributed By (read-only)</Label>
+              <p className="text-sm text-foreground whitespace-pre-line font-mono">
+                {initialData.distributed_by}
+              </p>
+            </div>
+
           </CardContent>
-          <CardFooter className="bg-muted/20 border-t border-border/40 p-6 flex justify-between">
-            <Button 
-              type="button" 
-              variant="outline" 
-              onClick={onBack}
-              disabled={isSubmitting}
-              data-testid="button-back"
-            >
-              Back
+
+          <CardFooter className="bg-muted/20 border-t border-border/40 p-6 flex justify-between gap-4">
+            <Button type="button" variant="outline" onClick={onBack} disabled={isSubmitting}>
+              ← Back
             </Button>
-            <Button 
-              type="submit" 
-              disabled={isSubmitting}
-              className="font-semibold shadow-sm"
-              data-testid="button-generate"
-            >
-              Generate Shipper Label
+            <Button type="submit" disabled={isSubmitting} className="font-semibold shadow-sm">
+              {isSubmitting ? (
+                <>
+                  <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+                  Generating...
+                </>
+              ) : (
+                <>
+                  Generate Label
+                  <ChevronRight className="ml-2 h-4 w-4" />
+                </>
+              )}
             </Button>
           </CardFooter>
         </form>

@@ -1,24 +1,32 @@
+import asyncio
 import logging
 import os
 import re
+import shutil
 import tempfile
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 
 from app.models.schemas import (
     DISTRIBUTED_BY,
     ErrorResponse,
     ExtractResponse,
+    FileListResponse,
     GenerateResponse,
     MissingField,
     ShipperData,
     ShipperDataInput,
 )
 from app.services.validation import get_missing_fields
-from app.services.azure_storage import AzureUnavailableError, AzureUploadError, upload_pdf_to_blob
+from app.services.azure_storage import (
+    AzureUnavailableError,
+    AzureUploadError,
+    list_blobs_by_date_range,
+    upload_pdf_to_blob,
+)
 from app.services.database import DatabaseUnavailableError, MaterialNotFoundError, get_material_details
 from app.services.extractor import ExtractionError, extract_formula_data, extract_storage_data
 from app.services.pdf_generator import PDFGenerationError, fill_template
@@ -48,6 +56,15 @@ def _validate_pdf(file: UploadFile) -> None:
 
 def _sanitize_path_segment(value: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_\-]", "_", value)
+
+
+async def _upload_to_azure_background(output_path: str, blob_name: str, document_id: str) -> None:
+    """Upload the generated PDF to Azure in the background (non-blocking)."""
+    try:
+        await asyncio.to_thread(upload_pdf_to_blob, output_path, blob_name)
+        logger.info("Background Azure upload completed for document %s → %s", document_id, blob_name)
+    except Exception as e:
+        logger.error("Background Azure upload failed for document %s: %s", document_id, str(e))
 
 
 @router.post("/shipper/extract", response_model=ExtractResponse)
@@ -132,7 +149,14 @@ async def extract_shipper_data(
 
 
 @router.post("/shipper/generate", response_model=GenerateResponse)
-async def generate_shipper_label(input_data: ShipperDataInput) -> GenerateResponse:
+async def generate_shipper_label(
+    input_data: ShipperDataInput,
+    background_tasks: BackgroundTasks,
+) -> GenerateResponse:
+    """
+    Generate the shipper label PDF and schedule Azure upload as a background task.
+    Returns immediately after PDF generation so the frontend never times out.
+    """
     final_data = input_data.model_dump()
     final_data["distributed_by"] = DISTRIBUTED_BY
 
@@ -141,53 +165,35 @@ async def generate_shipper_label(input_data: ShipperDataInput) -> GenerateRespon
     output_path = os.path.join(tmp_dir, f"{document_id}.pdf")
 
     try:
-        try:
-            fill_template(final_data, TEMPLATE_PATH, output_path)
-        except PDFGenerationError as e:
-            logger.error("PDF generation failed: %s", str(e))
-            raise HTTPException(status_code=422, detail="Failed to generate the shipper label PDF")
-        except Exception as e:
-            logger.error("Unexpected PDF error: %s", str(e))
-            raise HTTPException(status_code=500, detail="An unexpected error occurred during PDF generation")
-
-        mat = _sanitize_path_segment(input_data.material_number)
-        batch = _sanitize_path_segment(input_data.batch_number)
-        folder = settings.azure_blob_target_folder
-        blob_name = f"{folder}/{mat}/{batch}/final_shipper.pdf"
-
-        try:
-            blob_path = upload_pdf_to_blob(output_path, blob_name)
-        except AzureUnavailableError as e:
-            logger.error("Azure unavailable: %s", str(e))
-            raise HTTPException(status_code=503, detail="Azure Blob Storage is currently unavailable")
-        except AzureUploadError as e:
-            logger.error("Azure upload failed: %s", str(e))
-            raise HTTPException(status_code=503, detail="Failed to upload the PDF to Azure Blob Storage")
-        except Exception as e:
-            logger.error("Unexpected Azure error: %s", str(e))
-            raise HTTPException(status_code=500, detail="An unexpected error occurred during upload")
-
-        _generated_files[document_id] = output_path
-
-        download_url = f"/api/v1/shipper/download/{document_id}"
-
-        return GenerateResponse(
-            success=True,
-            message="Shipper label generated successfully",
-            document_id=document_id,
-            file_name="final_shipper.pdf",
-            blob_path=blob_path,
-            download_url=download_url,
-        )
-
-    except HTTPException:
-        import shutil
+        fill_template(final_data, TEMPLATE_PATH, output_path)
+    except PDFGenerationError as e:
+        logger.error("PDF generation failed: %s", str(e))
         shutil.rmtree(tmp_dir, ignore_errors=True)
-        raise
-    except Exception:
-        import shutil
+        raise HTTPException(status_code=422, detail="Failed to generate the shipper label PDF")
+    except Exception as e:
+        logger.error("Unexpected PDF error: %s", str(e))
         shutil.rmtree(tmp_dir, ignore_errors=True)
-        raise
+        raise HTTPException(status_code=500, detail="An unexpected error occurred during PDF generation")
+
+    mat = _sanitize_path_segment(input_data.material_number)
+    batch = _sanitize_path_segment(input_data.batch_number)
+    folder = settings.azure_blob_target_folder
+    blob_name = f"{folder}/{mat}/{batch}/final_shipper.pdf"
+
+    _generated_files[document_id] = output_path
+
+    background_tasks.add_task(_upload_to_azure_background, output_path, blob_name, document_id)
+
+    logger.info("Shipper label generated, Azure upload queued in background: %s", blob_name)
+
+    return GenerateResponse(
+        success=True,
+        message="Shipper label generated successfully",
+        document_id=document_id,
+        file_name="final_shipper.pdf",
+        blob_path=blob_name,
+        download_url=f"/api/v1/shipper/download/{document_id}",
+    )
 
 
 @router.get("/shipper/download/{document_id}")
@@ -204,4 +210,47 @@ async def download_shipper_label(document_id: str) -> FileResponse:
         media_type="application/pdf",
         filename="final_shipper.pdf",
         headers={"Content-Disposition": 'attachment; filename="final_shipper.pdf"'},
+    )
+
+
+@router.get("/shipper/files", response_model=FileListResponse)
+async def list_files_by_date_range(
+    start_date: str = Query(..., description="Start date in YYYY-MM-DD format"),
+    end_date: str = Query(..., description="End date in YYYY-MM-DD format (inclusive)"),
+) -> FileListResponse:
+    """
+    List all files in Azure Blob Storage that were last modified between start_date and end_date (inclusive).
+    """
+    from datetime import datetime
+
+    try:
+        datetime.strptime(start_date, "%Y-%m-%d")
+        datetime.strptime(end_date, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid date format — use YYYY-MM-DD (e.g. 2026-01-01)",
+        )
+
+    if start_date > end_date:
+        raise HTTPException(
+            status_code=400,
+            detail="start_date must be on or before end_date",
+        )
+
+    try:
+        files = await asyncio.to_thread(list_blobs_by_date_range, start_date, end_date)
+    except AzureUnavailableError as e:
+        logger.error("Azure unavailable for file listing: %s", str(e))
+        raise HTTPException(status_code=503, detail="Azure Blob Storage is not available")
+    except Exception as e:
+        logger.error("Unexpected error listing blobs: %s", str(e))
+        raise HTTPException(status_code=500, detail="An unexpected error occurred listing files")
+
+    return FileListResponse(
+        success=True,
+        files=files,
+        total=len(files),
+        start_date=start_date,
+        end_date=end_date,
     )

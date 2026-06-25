@@ -8,8 +8,10 @@
 
 export * from './errorResponse';
 export * from './extractResponse';
+export * from './fileListResponse';
 export * from './generateResponse';
 export * from './healthStatus';
+export * from './listShipperFilesParams';
 export * from './missingField';
 export * from './shipperData';
 export * from './shipperDataInput';
