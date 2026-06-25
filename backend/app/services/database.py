@@ -1,12 +1,21 @@
 """
-Database service — plug in your existing get_material_details() function here.
+Database service — reads material details from the local SQLite database.
 
-The stub below returns sample data so the frontend works immediately.
-Replace the body of get_material_details() with your real implementation.
+DB location: backend/database/material_master.db
+Schema: material_master(material_number, product_name, gtin,
+                         quantity_per_case, inner_pack, label_specification_number)
 """
 import logging
+import os
+import sqlite3
 
 logger = logging.getLogger(__name__)
+
+_DB_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "..", "..", "database", "material_master.db",
+)
+DB_PATH = os.path.normpath(_DB_PATH)
 
 
 class MaterialNotFoundError(Exception):
@@ -19,44 +28,57 @@ class DatabaseUnavailableError(Exception):
 
 def get_material_details(material_number: str) -> dict:
     """
-    Fetch material details from the database.
+    Fetch material details from the SQLite material_master database.
 
-    Replace this stub with your real implementation, for example:
-        from your_db_module import get_material_details as _get
-        return _get(material_number)
+    Args:
+        material_number: The material number to look up
 
-    Expected return dict keys:
-        product_name, gtin, quantity_per_case, inner_pack, label_specification_number
+    Returns:
+        dict with keys: product_name, gtin, quantity_per_case,
+                        inner_pack, label_specification_number
+
+    Raises:
+        MaterialNotFoundError: if the material number is not in the DB
+        DatabaseUnavailableError: if the DB file cannot be opened
     """
-    logger.info("Fetching material details for %s", material_number)
+    logger.info("Fetching material details for %s from %s", material_number, DB_PATH)
 
-    # --- STUB IMPLEMENTATION — replace with your real DB call ---
-    SAMPLE_MATERIALS = {
-        "12345": {
-            "product_name": "Tylenol Extra Strength",
-            "gtin": "00300450449304",
-            "quantity_per_case": "24",
-            "inner_pack": "6",
-            "label_specification_number": "LS-2024-001",
-        },
-        "67890": {
-            "product_name": "Neutrogena Hydro Boost",
-            "gtin": "00070501101109",
-            "quantity_per_case": "12",
-            "inner_pack": "3",
-            "label_specification_number": "LS-2024-002",
-        },
+    if not os.path.exists(DB_PATH):
+        raise DatabaseUnavailableError(
+            f"Database file not found at {DB_PATH}"
+        )
+
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT
+                product_name,
+                gtin,
+                quantity_per_case,
+                inner_pack,
+                label_specification_number
+            FROM material_master
+            WHERE material_number = ?
+            """,
+            (material_number,),
+        )
+        row = cursor.fetchone()
+        conn.close()
+    except sqlite3.Error as e:
+        logger.error("SQLite error: %s", str(e))
+        raise DatabaseUnavailableError(f"Database error: {str(e)}") from e
+
+    if not row:
+        raise MaterialNotFoundError(
+            f"Material number '{material_number}' not found in database"
+        )
+
+    return {
+        "product_name": row[0],
+        "gtin": row[1],
+        "quantity_per_case": row[2],
+        "inner_pack": row[3],
+        "label_specification_number": row[4],
     }
-
-    if material_number not in SAMPLE_MATERIALS:
-        # In production, replace with real DB lookup and raise MaterialNotFoundError if not found
-        return {
-            "product_name": f"Sample Product ({material_number})",
-            "gtin": "00000000000000",
-            "quantity_per_case": "12",
-            "inner_pack": "4",
-            "label_specification_number": "LS-2024-SAMPLE",
-        }
-
-    return SAMPLE_MATERIALS[material_number]
-    # --- END STUB ---
