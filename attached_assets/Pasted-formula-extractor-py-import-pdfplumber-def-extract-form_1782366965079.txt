@@ -1,0 +1,280 @@
+formula_extractor.py
+
+import pdfplumber
+
+
+def extract_formula_data(pdf_file):
+
+    text = ""
+
+    with pdfplumber.open(pdf_file) as pdf:
+
+        for page in pdf.pages:
+
+            page_text = page.extract_text()
+
+            if page_text:
+                text += page_text + "\n"
+
+    text = text.lower()
+
+    if "india" in text:
+
+        active_ingredient = (
+            "Active ingredient made in India"
+        )
+
+    elif "usa" in text:
+
+        active_ingredient = (
+            "Active ingredient made in USA"
+        )
+
+    else:
+
+        active_ingredient = None
+
+    return {
+        "active_ingredient": active_ingredient
+    }
+
+storage_extractor.py
+
+import pdfplumber
+import re
+
+
+def extract_storage_data(pdf_file):
+
+    result = {
+        "storage_requirements": None,
+        "batch_number": None,
+        "expiration_date": None
+    }
+
+    full_text = ""
+
+    with pdfplumber.open(pdf_file) as pdf:
+
+        for page in pdf.pages:
+
+            page_text = page.extract_text()
+
+            if page_text:
+                full_text += page_text + "\n"
+
+            try:
+                tables = page.extract_tables()
+            except Exception:
+                tables = []
+
+            for table in tables:
+
+                if not table:
+                    continue
+
+                if len(table) < 2:
+                    continue
+
+                # -----------------------------
+                # Clean Headers
+                # -----------------------------
+                headers = []
+
+                for h in table[0]:
+
+                    if h is None:
+                        headers.append("")
+                        continue
+
+                    clean_header = (
+                        str(h)
+                        .replace("\n", " ")
+                        .replace("\r", " ")
+                        .strip()
+                        .lower()
+                    )
+
+                    headers.append(clean_header)
+
+                # -----------------------------
+                # Get First Data Row
+                # -----------------------------
+                row = table[1]
+
+                # Debugging (can remove later)
+                print("HEADERS:", headers)
+                print("ROW:", row)
+
+                for idx, header in enumerate(headers):
+
+                    normalized_header = (
+                        header
+                        .replace(" ", "")
+                        .replace("\n", "")
+                        .replace("\r", "")
+                        .lower()
+                    )
+
+                    # -----------------------------------
+                    # Storage Requirement Extraction
+                    # -----------------------------------
+                    if (
+                        "storage" in normalized_header
+                        and
+                        "description" in normalized_header
+                    ):
+
+                        if idx < len(row):
+
+                            value = row[idx]
+
+                            if value:
+
+                                result[
+                                    "storage_requirements"
+                                ] = (
+                                    str(value)
+                                    .replace("\n", " ")
+                                    .strip()
+                                )
+
+                                print(
+                                    "FOUND STORAGE:",
+                                    result[
+                                        "storage_requirements"
+                                    ]
+                                )
+
+                                break
+
+                if result["storage_requirements"]:
+                    break
+
+            if result["storage_requirements"]:
+                break
+
+    # --------------------------------------------------
+    # Batch Number Extraction
+    # --------------------------------------------------
+
+    batch_patterns = [
+
+        r"batch\s*number[:\s]+([A-Z0-9\-]+)",
+
+        r"batch[:\s]+([A-Z0-9\-]+)",
+
+        r"lot\s*number[:\s]+([A-Z0-9\-]+)",
+
+        r"lot[:\s]+([A-Z0-9\-]+)"
+    ]
+
+    for pattern in batch_patterns:
+
+        match = re.search(
+            pattern,
+            full_text,
+            re.IGNORECASE
+        )
+
+        if match:
+
+            result["batch_number"] = (
+                match.group(1)
+            )
+
+            break
+
+    # --------------------------------------------------
+    # Expiration Date Extraction
+    # --------------------------------------------------
+
+    expiry_patterns = [
+
+        r"expiration\s*date[:\s]+([0-9/\-]+)",
+
+        r"expiry\s*date[:\s]+([0-9/\-]+)",
+
+        r"exp\s*date[:\s]+([0-9/\-]+)"
+    ]
+
+    for pattern in expiry_patterns:
+
+        match = re.search(
+            pattern,
+            full_text,
+            re.IGNORECASE
+        )
+
+        if match:
+
+            result["expiration_date"] = (
+                match.group(1)
+            )
+
+            break
+
+    # --------------------------------------------------
+    # Fallback Extraction for Your Exact Document
+    # --------------------------------------------------
+
+    if not result["storage_requirements"]:
+
+        storage_match = re.search(
+
+            r"TE\s*-\sStore.?DC",
+
+            full_text,
+
+            re.IGNORECASE | re.DOTALL
+        )
+
+        if storage_match:
+
+            result["storage_requirements"] = (
+                storage_match.group(0)
+                .replace("\n", " ")
+                .strip()
+            )
+
+    print("\nFINAL STORAGE RESULT")
+    print(result)
+
+    return result
+
+validation.py
+def get_missing_fields(data):
+
+    required_fields = {
+
+        "storage_requirements":
+            "Storage Requirements",
+
+        "batch_number":
+            "Batch/Lot Number",
+
+        "expiration_date":
+            "Expiration Date",
+
+        "active_ingredient":
+            "Active Ingredient"
+    }
+
+    missing = []
+
+    for key, label in required_fields.items():
+
+        if (
+            data.get(key) is None
+            or str(data.get(key)).strip() == ""
+        ):
+
+            missing.append((key, label))
+
+    return missing
+
+
+This is the extraction code which we are using to fill kenvue_master_formulae_record.pdf to storage_shipping_rebuilt.pdf to genearate final_shipper.pdf which we will be uplaoding to azure blob storage
+
+
+means use the above extraction code
