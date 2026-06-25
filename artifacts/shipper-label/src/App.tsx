@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
-import { FileUp, File, X, CheckCircle2, Download, AlertCircle, RefreshCw, ChevronRight } from "lucide-react";
+import { FileUp, File, X, CheckCircle2, Download, AlertCircle, RefreshCw, ChevronRight, TriangleAlert } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 import { useExtractShipperData, useGenerateShipperLabel } from "@workspace/api-client-react";
@@ -15,6 +15,11 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Progress } from "@/components/ui/progress";
 
 // Data types from backend specs
+type MissingField = {
+  field: string;
+  label: string;
+};
+
 type ShipperData = {
   product_name: string;
   gtin: string;
@@ -22,10 +27,10 @@ type ShipperData = {
   inner_pack: string;
   material_number: string;
   label_specification: string;
-  storage_requirements: string;
-  batch_number: string;
-  expiration_date: string;
-  active_ingredient: string;
+  storage_requirements?: string | null;
+  batch_number?: string | null;
+  expiration_date?: string | null;
+  active_ingredient?: string | null;
   distributed_by: string;
 };
 
@@ -65,6 +70,7 @@ export default function App() {
   const [storagePdf, setStoragePdf] = useState<File | null>(null);
   
   const [extractedData, setExtractedData] = useState<ShipperData | null>(null);
+  const [missingFields, setMissingFields] = useState<MissingField[]>([]);
   const [generateResult, setGenerateResult] = useState<GenerateResponse | null>(null);
 
   // Hooks
@@ -125,6 +131,7 @@ export default function App() {
         onSuccess: (res) => {
           if (res.success && res.data) {
             setExtractedData(res.data);
+            setMissingFields(res.missing_fields ?? []);
             setStep(2);
           } else {
             toast({ title: "Extraction Failed", description: "Could not extract data from the provided files.", variant: "destructive" });
@@ -143,53 +150,51 @@ export default function App() {
 
   // Loading text effect for extraction
   useEffect(() => {
-    if (extractMutation.isPending) {
-      const messages = [
-        "Validating documents...",
-        "Fetching material details...",
-        "Extracting Master Formula data...",
-        "Extracting Storage & Shipping data...",
-        "Preparing review form..."
-      ];
-      let i = 0;
-      setLoadingText(messages[0]);
-      setProgressValue(10);
-      const intv = setInterval(() => {
-        i++;
-        if (i < messages.length) {
-          setLoadingText(messages[i]);
-          setProgressValue(10 + (i * 20));
-        } else {
-          setProgressValue(95);
-        }
-      }, 600);
-      return () => clearInterval(intv);
-    }
+    if (!extractMutation.isPending) return;
+    const messages = [
+      "Validating documents...",
+      "Fetching material details...",
+      "Extracting Master Formula data...",
+      "Extracting Storage & Shipping data...",
+      "Preparing review form..."
+    ];
+    let i = 0;
+    setLoadingText(messages[0]);
+    setProgressValue(10);
+    const intv = setInterval(() => {
+      i++;
+      if (i < messages.length) {
+        setLoadingText(messages[i]);
+        setProgressValue(10 + (i * 20));
+      } else {
+        setProgressValue(95);
+      }
+    }, 600);
+    return () => clearInterval(intv);
   }, [extractMutation.isPending]);
 
   // Loading text effect for generation
   useEffect(() => {
-    if (generateMutation.isPending) {
-      setStep(3); // move to step 3 when generation starts
-      const messages = [
-        "Generating PDF...",
-        "Uploading to Azure Blob Storage...",
-        "Preparing download..."
-      ];
-      let i = 0;
-      setLoadingText(messages[0]);
-      setProgressValue(30);
-      const intv = setInterval(() => {
-        i++;
-        if (i < messages.length) {
-          setLoadingText(messages[i]);
-          setProgressValue(30 + (i * 30));
-        } else {
-          setProgressValue(95);
-        }
-      }, 800);
-      return () => clearInterval(intv);
-    }
+    if (!generateMutation.isPending) return;
+    setStep(3); // move to step 3 when generation starts
+    const messages = [
+      "Generating PDF...",
+      "Uploading to Azure Blob Storage...",
+      "Preparing download..."
+    ];
+    let i = 0;
+    setLoadingText(messages[0]);
+    setProgressValue(30);
+    const intv = setInterval(() => {
+      i++;
+      if (i < messages.length) {
+        setLoadingText(messages[i]);
+        setProgressValue(30 + (i * 30));
+      } else {
+        setProgressValue(95);
+      }
+    }, 800);
+    return () => clearInterval(intv);
   }, [generateMutation.isPending]);
 
   // Generate Action
@@ -227,6 +232,7 @@ export default function App() {
     setFormulaPdf(null);
     setStoragePdf(null);
     setExtractedData(null);
+    setMissingFields([]);
     setGenerateResult(null);
   };
 
@@ -416,6 +422,7 @@ export default function App() {
           <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
             <ReviewForm 
               initialData={extractedData} 
+              missingFields={missingFields}
               onBack={() => setStep(1)} 
               onSubmit={handleGenerate}
               isSubmitting={generateMutation.isPending}
@@ -496,16 +503,20 @@ export default function App() {
 
 // Separate component for the Review Form to keep things clean and isolate form state
 function ReviewForm({ 
-  initialData, 
+  initialData,
+  missingFields,
   onBack, 
   onSubmit, 
   isSubmitting 
 }: { 
-  initialData: ShipperData; 
+  initialData: ShipperData;
+  missingFields: MissingField[];
   onBack: () => void; 
   onSubmit: (values: ReviewFormValues) => void;
   isSubmitting: boolean;
 }) {
+  const missingKeys = new Set(missingFields.map((m) => m.field));
+
   const form = useForm<ReviewFormValues>({
     resolver: zodResolver(reviewSchema),
     defaultValues: {
@@ -519,9 +530,11 @@ function ReviewForm({
       batch_number: initialData.batch_number || "",
       expiration_date: initialData.expiration_date || "",
       active_ingredient: initialData.active_ingredient || "",
-      distributed_by: initialData.distributed_by || "Kenvue Inc., Skillman, NJ 08558",
+      distributed_by: initialData.distributed_by || "",
     }
   });
+
+  const warnClass = "border-amber-400 ring-1 ring-amber-400 focus-visible:ring-amber-400";
 
   return (
     <Card className="shadow-md border-border/60">
@@ -534,6 +547,22 @@ function ReviewForm({
           <AlertCircle className="w-5 h-5 text-primary opacity-70" />
         </div>
       </CardHeader>
+
+      {missingFields.length > 0 && (
+        <div className="mx-6 mt-5 flex gap-3 rounded-lg border border-amber-400/50 bg-amber-50 dark:bg-amber-950/30 px-4 py-3">
+          <TriangleAlert className="h-5 w-5 shrink-0 text-amber-500 mt-0.5" />
+          <div>
+            <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">
+              {missingFields.length} field{missingFields.length > 1 ? "s" : ""} could not be extracted — please fill in manually
+            </p>
+            <ul className="mt-1 space-y-0.5">
+              {missingFields.map((f) => (
+                <li key={f.field} className="text-xs text-amber-700 dark:text-amber-400">• {f.label}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
       
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)}>
@@ -545,7 +574,7 @@ function ReviewForm({
                 <FormField control={form.control} name="product_name" render={({ field }) => (
                   <FormItem>
                     <FormLabel className="font-semibold text-foreground">Product Name</FormLabel>
-                    <FormControl><Input {...field} data-testid="input-product-name" /></FormControl>
+                    <FormControl><Input {...field} data-testid="input-product-name" className={missingKeys.has("product_name") ? warnClass : ""} /></FormControl>
                     <FormMessage />
                   </FormItem>
                 )} />
@@ -553,14 +582,14 @@ function ReviewForm({
                   <FormField control={form.control} name="gtin" render={({ field }) => (
                     <FormItem>
                       <FormLabel className="font-semibold text-foreground">GTIN</FormLabel>
-                      <FormControl><Input {...field} className="font-mono" data-testid="input-gtin" /></FormControl>
+                      <FormControl><Input {...field} className={`font-mono ${missingKeys.has("gtin") ? warnClass : ""}`} data-testid="input-gtin" /></FormControl>
                       <FormMessage />
                     </FormItem>
                   )} />
                   <FormField control={form.control} name="material_number" render={({ field }) => (
                     <FormItem>
                       <FormLabel className="font-semibold text-foreground">Material Number</FormLabel>
-                      <FormControl><Input {...field} className="font-mono" data-testid="input-material" /></FormControl>
+                      <FormControl><Input {...field} className={`font-mono ${missingKeys.has("material_number") ? warnClass : ""}`} data-testid="input-material" /></FormControl>
                       <FormMessage />
                     </FormItem>
                   )} />
@@ -569,14 +598,14 @@ function ReviewForm({
                   <FormField control={form.control} name="quantity" render={({ field }) => (
                     <FormItem>
                       <FormLabel className="font-semibold text-foreground">Quantity Per Case</FormLabel>
-                      <FormControl><Input {...field} data-testid="input-quantity" /></FormControl>
+                      <FormControl><Input {...field} data-testid="input-quantity" className={missingKeys.has("quantity") ? warnClass : ""} /></FormControl>
                       <FormMessage />
                     </FormItem>
                   )} />
                   <FormField control={form.control} name="inner_pack" render={({ field }) => (
                     <FormItem>
                       <FormLabel className="font-semibold text-foreground">Inner Pack</FormLabel>
-                      <FormControl><Input {...field} data-testid="input-innerpack" /></FormControl>
+                      <FormControl><Input {...field} data-testid="input-innerpack" className={missingKeys.has("inner_pack") ? warnClass : ""} /></FormControl>
                       <FormMessage />
                     </FormItem>
                   )} />
@@ -584,7 +613,7 @@ function ReviewForm({
                 <FormField control={form.control} name="label_specification" render={({ field }) => (
                   <FormItem>
                     <FormLabel className="font-semibold text-foreground">Label Spec Number</FormLabel>
-                    <FormControl><Input {...field} className="font-mono" data-testid="input-labelspec" /></FormControl>
+                    <FormControl><Input {...field} className={`font-mono ${missingKeys.has("label_specification") ? warnClass : ""}`} data-testid="input-labelspec" /></FormControl>
                     <FormMessage />
                   </FormItem>
                 )} />
@@ -594,29 +623,41 @@ function ReviewForm({
               <div className="space-y-5">
                 <FormField control={form.control} name="batch_number" render={({ field }) => (
                   <FormItem>
-                    <FormLabel className="font-semibold text-foreground">Batch/Lot Number</FormLabel>
-                    <FormControl><Input {...field} className="font-mono" data-testid="input-batch" /></FormControl>
+                    <FormLabel className="font-semibold text-foreground flex items-center gap-1.5">
+                      Batch/Lot Number
+                      {missingKeys.has("batch_number") && <TriangleAlert className="h-3.5 w-3.5 text-amber-500" />}
+                    </FormLabel>
+                    <FormControl><Input {...field} className={`font-mono ${missingKeys.has("batch_number") ? warnClass : ""}`} data-testid="input-batch" /></FormControl>
                     <FormMessage />
                   </FormItem>
                 )} />
                 <FormField control={form.control} name="expiration_date" render={({ field }) => (
                   <FormItem>
-                    <FormLabel className="font-semibold text-foreground">Expiration Date</FormLabel>
-                    <FormControl><Input {...field} placeholder="MM/YYYY" data-testid="input-expiration" /></FormControl>
+                    <FormLabel className="font-semibold text-foreground flex items-center gap-1.5">
+                      Expiration Date
+                      {missingKeys.has("expiration_date") && <TriangleAlert className="h-3.5 w-3.5 text-amber-500" />}
+                    </FormLabel>
+                    <FormControl><Input {...field} placeholder="MM/YYYY" data-testid="input-expiration" className={missingKeys.has("expiration_date") ? warnClass : ""} /></FormControl>
                     <FormMessage />
                   </FormItem>
                 )} />
                 <FormField control={form.control} name="active_ingredient" render={({ field }) => (
                   <FormItem>
-                    <FormLabel className="font-semibold text-foreground">Active Ingredient</FormLabel>
-                    <FormControl><Input {...field} data-testid="input-active" /></FormControl>
+                    <FormLabel className="font-semibold text-foreground flex items-center gap-1.5">
+                      Active Ingredient
+                      {missingKeys.has("active_ingredient") && <TriangleAlert className="h-3.5 w-3.5 text-amber-500" />}
+                    </FormLabel>
+                    <FormControl><Input {...field} data-testid="input-active" className={missingKeys.has("active_ingredient") ? warnClass : ""} /></FormControl>
                     <FormMessage />
                   </FormItem>
                 )} />
                 <FormField control={form.control} name="storage_requirements" render={({ field }) => (
                   <FormItem>
-                    <FormLabel className="font-semibold text-foreground">Storage Requirements</FormLabel>
-                    <FormControl><Textarea {...field} className="resize-none h-24" data-testid="input-storage" /></FormControl>
+                    <FormLabel className="font-semibold text-foreground flex items-center gap-1.5">
+                      Storage Requirements
+                      {missingKeys.has("storage_requirements") && <TriangleAlert className="h-3.5 w-3.5 text-amber-500" />}
+                    </FormLabel>
+                    <FormControl><Textarea {...field} className={`resize-none h-24 ${missingKeys.has("storage_requirements") ? warnClass : ""}`} data-testid="input-storage" /></FormControl>
                     <FormMessage />
                   </FormItem>
                 )} />

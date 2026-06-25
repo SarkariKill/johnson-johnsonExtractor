@@ -179,6 +179,16 @@ components:
           type: string
           format: binary
           description: Storage and Shipping PDF file
+    MissingField:
+      type: object
+      required: [field, label]
+      properties:
+        field:
+          type: string
+          description: The field key that could not be extracted
+        label:
+          type: string
+          description: Human-readable field name shown to the user
     ShipperData:
       type: object
       required:
@@ -188,10 +198,6 @@ components:
         - inner_pack
         - material_number
         - label_specification
-        - storage_requirements
-        - batch_number
-        - expiration_date
-        - active_ingredient
         - distributed_by
       properties:
         product_name:
@@ -208,12 +214,16 @@ components:
           type: string
         storage_requirements:
           type: string
+          nullable: true
         batch_number:
           type: string
+          nullable: true
         expiration_date:
           type: string
+          nullable: true
         active_ingredient:
           type: string
+          nullable: true
         distributed_by:
           type: string
     ShipperDataInput:
@@ -252,12 +262,17 @@ components:
           type: string
     ExtractResponse:
       type: object
-      required: [success, data]
+      required: [success, data, missing_fields]
       properties:
         success:
           type: boolean
         data:
           $ref: "#/components/schemas/ShipperData"
+        missing_fields:
+          type: array
+          description: Fields that could not be extracted and need manual entry
+          items:
+            $ref: "#/components/schemas/MissingField"
     GenerateResponse:
       type: object
       required: [success, message, document_id, file_name, blob_path, download_url]

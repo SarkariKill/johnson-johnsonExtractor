@@ -44,12 +44,16 @@ export const ExtractShipperDataResponse = zod.object({
   "inner_pack": zod.string(),
   "material_number": zod.string(),
   "label_specification": zod.string(),
-  "storage_requirements": zod.string(),
-  "batch_number": zod.string(),
-  "expiration_date": zod.string(),
-  "active_ingredient": zod.string(),
+  "storage_requirements": zod.string().nullish(),
+  "batch_number": zod.string().nullish(),
+  "expiration_date": zod.string().nullish(),
+  "active_ingredient": zod.string().nullish(),
   "distributed_by": zod.string()
-})
+}),
+  "missing_fields": zod.array(zod.object({
+  "field": zod.string().describe('The field key that could not be extracted'),
+  "label": zod.string().describe('Human-readable field name shown to the user')
+})).describe('Fields that could not be extracted and need manual entry')
 })
 
 

@@ -18,6 +18,13 @@ export interface ShipperExtractForm {
   storage_pdf: Blob;
 }
 
+export interface MissingField {
+  /** The field key that could not be extracted */
+  field: string;
+  /** Human-readable field name shown to the user */
+  label: string;
+}
+
 export interface ShipperData {
   product_name: string;
   gtin: string;
@@ -25,10 +32,10 @@ export interface ShipperData {
   inner_pack: string;
   material_number: string;
   label_specification: string;
-  storage_requirements: string;
-  batch_number: string;
-  expiration_date: string;
-  active_ingredient: string;
+  storage_requirements?: string | null;
+  batch_number?: string | null;
+  expiration_date?: string | null;
+  active_ingredient?: string | null;
   distributed_by: string;
 }
 
@@ -48,6 +55,8 @@ export interface ShipperDataInput {
 export interface ExtractResponse {
   success: boolean;
   data: ShipperData;
+  /** Fields that could not be extracted and need manual entry */
+  missing_fields: MissingField[];
 }
 
 export interface GenerateResponse {

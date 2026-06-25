@@ -13,9 +13,11 @@ from app.models.schemas import (
     ErrorResponse,
     ExtractResponse,
     GenerateResponse,
+    MissingField,
     ShipperData,
     ShipperDataInput,
 )
+from app.services.validation import get_missing_fields
 from app.services.azure_storage import AzureUnavailableError, AzureUploadError, upload_pdf_to_blob
 from app.services.database import DatabaseUnavailableError, MaterialNotFoundError, get_material_details
 from app.services.extractor import ExtractionError, extract_formula_data, extract_storage_data
@@ -109,14 +111,24 @@ async def extract_shipper_data(
         inner_pack=db_data.get("inner_pack", ""),
         material_number=material_number.strip(),
         label_specification=db_data.get("label_specification_number", ""),
-        storage_requirements=storage_data.get("storage_requirements", ""),
-        batch_number=storage_data.get("batch_number", ""),
-        expiration_date=storage_data.get("expiration_date", ""),
-        active_ingredient=formula_data.get("active_ingredient", ""),
+        storage_requirements=storage_data.get("storage_requirements") or None,
+        batch_number=storage_data.get("batch_number") or None,
+        expiration_date=storage_data.get("expiration_date") or None,
+        active_ingredient=formula_data.get("active_ingredient") or None,
         distributed_by=DISTRIBUTED_BY,
     )
 
-    return ExtractResponse(success=True, data=combined)
+    raw_missing = get_missing_fields(combined.model_dump())
+    missing = [MissingField(field=f, label=lbl) for f, lbl in raw_missing]
+
+    if missing:
+        logger.warning(
+            "Extraction incomplete — %d field(s) need manual entry: %s",
+            len(missing),
+            [m.field for m in missing],
+        )
+
+    return ExtractResponse(success=True, data=combined, missing_fields=missing)
 
 
 @router.post("/shipper/generate", response_model=GenerateResponse)

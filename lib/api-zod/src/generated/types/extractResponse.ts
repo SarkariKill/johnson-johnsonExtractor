@@ -5,9 +5,12 @@
  * Shipper Label Generator API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { MissingField } from './missingField';
 import type { ShipperData } from './shipperData';
 
 export interface ExtractResponse {
   success: boolean;
   data: ShipperData;
+  /** Fields that could not be extracted and need manual entry */
+  missing_fields: MissingField[];
 }

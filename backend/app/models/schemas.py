@@ -9,6 +9,11 @@ DISTRIBUTED_BY = (
 )
 
 
+class MissingField(BaseModel):
+    field: str
+    label: str
+
+
 class ShipperData(BaseModel):
     product_name: str
     gtin: str
@@ -16,10 +21,10 @@ class ShipperData(BaseModel):
     inner_pack: str
     material_number: str
     label_specification: str
-    storage_requirements: str
-    batch_number: str
-    expiration_date: str
-    active_ingredient: str
+    storage_requirements: str | None = None
+    batch_number: str | None = None
+    expiration_date: str | None = None
+    active_ingredient: str | None = None
     distributed_by: str = DISTRIBUTED_BY
 
 
@@ -57,6 +62,7 @@ class ShipperDataInput(BaseModel):
 class ExtractResponse(BaseModel):
     success: bool
     data: ShipperData
+    missing_fields: list[MissingField] = []
 
 
 class GenerateResponse(BaseModel):

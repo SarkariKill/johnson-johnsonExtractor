@@ -10,6 +10,7 @@ export * from './errorResponse';
 export * from './extractResponse';
 export * from './generateResponse';
 export * from './healthStatus';
+export * from './missingField';
 export * from './shipperData';
 export * from './shipperDataInput';
 export * from './shipperExtractForm';
